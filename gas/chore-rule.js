@@ -6,9 +6,11 @@
 // rule = { type, time?: "HH:mm", start?: "yyyy-MM-dd", ...種類ごとの項目 }
 //   daily          { interval }                  N日ごと（1なら毎日）
 //   weekly         { interval, weekdays:[0-6] }  N週ごとの指定の曜日（0=日曜。週は月曜始まり）
-//   monthlyDay     { day }                       毎月その日（-1 は末日。31日などがない月は末日）
-//   monthlyWeekday { week, weekday }             毎月第N週のその曜日（week が -1 なら最終）
+//   monthlyDay     { dates:[1-31,-1] }           毎月その日（複数可。-1 は末日。31日などがない月は末日）
+//   monthlyWeekday { weeks:[1-4,-1], weekdays:[0-6] }
+//                                                毎月 第N週 × 曜日 のすべての組み合わせ（week が -1 なら最終。例：第2・第4土曜）
 //   afterDone      { days }                      完了した日から N 日後（初回は開始日）
+// 以前の形（monthlyDay の { day }、monthlyWeekday の { week, weekday }）も読める（choreMonthDates・choreMonthWeeks）
 // time がないルールは「その日」の予定として、予定日時をその日の 0:00 にする
 // start は daily・weekly の数え始めの日と、afterDone の初回の日。それより前の日は予定にしない
 // =========================================================
@@ -44,6 +46,24 @@ function choreAt(day, time) {
   return d;
 }
 
+// 配列（以前の形の1つの値も）を数の配列にする
+function choreNums(list, single) {
+  var a = Array.isArray(list) ? list : (single === undefined || single === null || single === '' ? [] : [single]);
+  return a.map(Number);
+}
+// monthlyDay の日にち（以前の形 { day } も読む）
+function choreMonthDates(rule) { return choreNums(rule.dates, rule.day); }
+// monthlyWeekday の第何週と曜日（以前の形 { week, weekday } も読む）
+function choreMonthWeeks(rule) {
+  return { weeks: choreNums(rule.weeks, rule.week), weekdays: choreNums(rule.weekdays, rule.weekday) };
+}
+// 重複を除いて並べる。-1（末日・最終）は最後。order があればその並べ替えの値で
+function choreSortUnique(list, order) {
+  var key = function (v) { return v === -1 ? 99 : (order ? order(v) : v); };
+  return list.filter(function (v, i) { return list.indexOf(v) === i; }).sort(function (a, b) { return key(a) - key(b); });
+}
+function choreWeekdayOrder(w) { return (w + 6) % 7; } // 月曜始まり
+
 // その日がルールの該当日か
 function choreMatches(rule, d) {
   var start = choreParseDate(rule.start);
@@ -57,11 +77,15 @@ function choreMatches(rule, d) {
       return Math.round(choreDiffDays(choreMonday(d), choreMonday(start || d)) / 7) % n === 0;
     case 'monthlyDay': {
       var last = choreLastDay(d);
-      return d.getDate() === (Number(rule.day) === -1 ? last : Math.min(Number(rule.day), last));
+      return choreMonthDates(rule).some(function (day) { return d.getDate() === (day === -1 ? last : Math.min(day, last)); });
     }
-    case 'monthlyWeekday':
-      if (d.getDay() !== Number(rule.weekday)) return false;
-      return Number(rule.week) === -1 ? d.getDate() + 7 > choreLastDay(d) : Math.ceil(d.getDate() / 7) === Number(rule.week);
+    case 'monthlyWeekday': {
+      var mw = choreMonthWeeks(rule);
+      if (mw.weekdays.indexOf(d.getDay()) === -1) return false;
+      var isLast = d.getDate() + 7 > choreLastDay(d);
+      var nth = Math.ceil(d.getDate() / 7);
+      return mw.weeks.some(function (w) { return w === -1 ? isLast : nth === w; });
+    }
   }
   return false;
 }
@@ -100,13 +124,19 @@ function choreNextAfterDone(rule, now, due) {
 // ルールの比較用の文字列（項目の順番や不要な項目の違いを無視する）
 function choreRuleKey(rule) {
   if (!rule) return '';
-  var keys = { daily: ['interval', 'start'], weekly: ['interval', 'weekdays', 'start'], monthlyDay: ['day'],
-    monthlyWeekday: ['week', 'weekday'], afterDone: ['days', 'start'] }[rule.type] || [];
+  var keys = { daily: ['interval', 'start'], weekly: ['interval', 'weekdays', 'start'], afterDone: ['days', 'start'] }[rule.type] || [];
   var obj = { type: rule.type, time: rule.time || '' };
   keys.forEach(function (k) {
     var v = rule[k];
     obj[k] = Array.isArray(v) ? v.map(Number).sort() : (k === 'start' ? String(v || '') : Number(v));
   });
+  // 毎月は以前の形と今の形を同じに扱う（{ day: 9 } と { dates: [9] } は同じルール）
+  if (rule.type === 'monthlyDay') obj.dates = choreSortUnique(choreMonthDates(rule));
+  if (rule.type === 'monthlyWeekday') {
+    var mw = choreMonthWeeks(rule);
+    obj.weeks = choreSortUnique(mw.weeks);
+    obj.weekdays = choreSortUnique(mw.weekdays);
+  }
   return JSON.stringify(obj);
 }
 
@@ -135,12 +165,21 @@ function choreLabel(rule) {
       text = (n === 1 ? '毎週' : n === 2 ? '隔週' : n + '週ごと') + ' ' + days + '曜';
       break;
     }
-    case 'monthlyDay':
-      text = Number(rule.day) === -1 ? '毎月末日' : '毎月' + rule.day + '日';
+    case 'monthlyDay': {
+      // 例：毎月9・19・29日・末日 / 毎月末日
+      var dates = choreSortUnique(choreMonthDates(rule));
+      var nums = dates.filter(function (v) { return v !== -1; });
+      text = '毎月' + (nums.length ? nums.join('・') + '日' : '') + (dates.indexOf(-1) !== -1 ? (nums.length ? '・' : '') + '末日' : '');
       break;
-    case 'monthlyWeekday':
-      text = '毎月' + (Number(rule.week) === -1 ? '最終' : '第' + rule.week) + CHORE_WEEKDAYS[Number(rule.weekday)] + '曜';
+    }
+    case 'monthlyWeekday': {
+      // 例：毎月第2土曜 / 毎月第2・第4土曜 / 毎月第1・最終 月・木曜
+      var mw = choreMonthWeeks(rule);
+      var weeks = choreSortUnique(mw.weeks).map(function (w) { return w === -1 ? '最終' : '第' + w; }).join('・');
+      var wds = choreSortUnique(mw.weekdays, choreWeekdayOrder).map(function (w) { return CHORE_WEEKDAYS[w]; });
+      text = '毎月' + weeks + (wds.length > 1 ? ' ' : '') + wds.join('・') + '曜';
       break;
+    }
     case 'afterDone':
       text = '完了から' + rule.days + '日後';
       break;
@@ -160,11 +199,18 @@ function choreValidate(rule) {
     case 'weekly':
       if (!positive(rule.interval)) return '間隔を1以上の整数にしてください';
       return (rule.weekdays || []).length ? '' : '曜日を1つ以上選んでください';
-    case 'monthlyDay':
-      return Number(rule.day) === -1 || (Number(rule.day) >= 1 && Number(rule.day) <= 31) ? '' : '日にちが不正です';
-    case 'monthlyWeekday':
-      if (!(Number(rule.week) === -1 || (Number(rule.week) >= 1 && Number(rule.week) <= 4))) return '第何週かが不正です';
-      return Number(rule.weekday) >= 0 && Number(rule.weekday) <= 6 ? '' : '曜日が不正です';
+    case 'monthlyDay': {
+      var dates = choreMonthDates(rule);
+      if (!dates.length) return '日にちを1つ以上選んでください';
+      return dates.every(function (v) { return v === -1 || (v >= 1 && v <= 31 && Math.floor(v) === v); }) ? '' : '日にちが不正です';
+    }
+    case 'monthlyWeekday': {
+      var mw = choreMonthWeeks(rule);
+      if (!mw.weeks.length) return '第何週かを1つ以上選んでください';
+      if (!mw.weeks.every(function (v) { return v === -1 || v === 1 || v === 2 || v === 3 || v === 4; })) return '第何週かが不正です';
+      if (!mw.weekdays.length) return '曜日を1つ以上選んでください';
+      return mw.weekdays.every(function (v) { return v >= 0 && v <= 6 && Math.floor(v) === v; }) ? '' : '曜日が不正です';
+    }
     case 'afterDone':
       return positive(rule.days) ? '' : '日数を1以上の整数にしてください';
   }

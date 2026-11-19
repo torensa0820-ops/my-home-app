@@ -102,6 +102,10 @@ label.check input{width:18px;height:18px;accent-color:var(--chore);}
 .chore-preview b{color:var(--chore);}
 .chore-preview .later{color:var(--muted);font-size:12px;}
 .chore-preview.error{color:var(--danger);}
+/* 毎月の日にちのチップ（カレンダーのように7列。末日は2マス分） */
+.chips.rule-dates{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;}
+.rule-dates .chip{padding:7px 0;text-align:center;}
+.rule-dates .chip[value="-1"]{grid-column:span 2;}
 .empty-msg.small{padding:12px 0;}
 
 .section-title{font-size:13px;color:var(--muted);font-weight:600;margin:24px 0 10px;}

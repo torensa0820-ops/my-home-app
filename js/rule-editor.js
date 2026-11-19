@@ -13,14 +13,18 @@ function createRuleEditor(rule, current){
     opt('daily', '毎日・N日ごと'), opt('weekly', '毎週・N週ごと（曜日を指定）'), opt('monthlyDay', '毎月（日にちを指定）'),
     opt('monthlyWeekday', '毎月（第何週・何曜日を指定）'), opt('afterDone', '完了からN日後'));
   const dailyInterval = h('input', {type:'number', min:'1', inputMode:'numeric'});
-  const weekdays = h('div', {class:'chips'}, WEEK_ORDER.map(w=>h('button', {type:'button', class:'chip', value:String(w), onclick:e=>{
+  // 複数選べるチップの並び。values：[値, 表示] の配列
+  const chipGroup = (values, cls)=>h('div', {class:'chips' + (cls ? ' ' + cls : '')}, values.map(([v, text])=>h('button', {type:'button', class:'chip', value:String(v), onclick:e=>{
     e.currentTarget.classList.toggle('on');
     update();
-  }}, CHORE_WEEKDAYS[w])));
+  }}, text)));
+  const setChips = (group, list)=>group.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', list.includes(Number(c.value))));
+  const getChips = group=>[...group.querySelectorAll('.chip.on')].map(c=>Number(c.value));
+  const weekdays = chipGroup(WEEK_ORDER.map(w=>[w, CHORE_WEEKDAYS[w]]));
   const weeklyInterval = h('input', {type:'number', min:'1', inputMode:'numeric'});
-  const day = h('select', {}, Array.from({length:31}, (_, i)=>opt(i + 1, `${i + 1}日`)), opt(-1, '末日'));
-  const week = h('select', {}, [1,2,3,4].map(n=>opt(n, `第${n}`)), opt(-1, '最終'));
-  const weekday = h('select', {}, WEEK_ORDER.map(w=>opt(w, `${CHORE_WEEKDAYS[w]}曜日`)));
+  const dates = chipGroup([...Array.from({length:31}, (_, i)=>[i + 1, String(i + 1)]), [-1, '末日']], 'rule-dates');
+  const weeks = chipGroup([[1, '第1'], [2, '第2'], [3, '第3'], [4, '第4'], [-1, '最終']]);
+  const monthWeekdays = chipGroup(WEEK_ORDER.map(w=>[w, CHORE_WEEKDAYS[w]]));
   const days = h('input', {type:'number', min:'1', inputMode:'numeric'});
   const timed = h('input', {type:'checkbox'});
   const time = h('input', {type:'time'});
@@ -32,10 +36,13 @@ function createRuleEditor(rule, current){
   type.value = rule.type;
   dailyInterval.value = rule.type === 'daily' ? rule.interval : 1;
   weeklyInterval.value = rule.type === 'weekly' ? rule.interval : 1;
-  weekdays.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', (rule.weekdays || []).includes(Number(c.value))));
-  day.value = String(rule.day ?? 1);
-  week.value = String(rule.week ?? 1);
-  weekday.value = String(rule.weekday ?? 1);
+  setChips(weekdays, rule.type === 'weekly' ? (rule.weekdays || []).map(Number) : []);
+  // 毎月は以前の形（{ day }・{ week, weekday }）も読む。未設定なら 1日・第1月曜
+  const md = rule.type === 'monthlyDay' ? choreMonthDates(rule) : [];
+  const mw = rule.type === 'monthlyWeekday' ? choreMonthWeeks(rule) : {weeks:[], weekdays:[]};
+  setChips(dates, md.length ? md : [1]);
+  setChips(weeks, mw.weeks.length ? mw.weeks : [1]);
+  setChips(monthWeekdays, mw.weekdays.length ? mw.weekdays : [1]);
   days.value = rule.days ?? 7;
   timed.checked = !!rule.time;
   time.value = rule.time || '09:00';
@@ -45,8 +52,8 @@ function createRuleEditor(rule, current){
   const sections = {
     daily: [field('間隔', unit(dailyInterval, '日ごと（1なら毎日）'))],
     weekly: [field('曜日（複数選択可）', weekdays), field('間隔', unit(weeklyInterval, '週ごと（1なら毎週・2なら隔週）'))],
-    monthlyDay: [field('日にち', day)],
-    monthlyWeekday: [field('第何週・曜日', h('div', {class:'pair'}, week, weekday))],
+    monthlyDay: [field('日にち（複数選択可）', dates)],
+    monthlyWeekday: [field('第何週（複数選択可）', weeks), field('曜日（複数選択可）', monthWeekdays)],
     afterDone: [field('日数', unit(days, '日後'))]
   };
   const startField = h('div', {class:'field'}, startLabel, start);
@@ -63,10 +70,13 @@ function createRuleEditor(rule, current){
     if(r.type === 'daily') r.interval = Number(dailyInterval.value);
     if(r.type === 'weekly'){
       r.interval = Number(weeklyInterval.value);
-      r.weekdays = [...weekdays.querySelectorAll('.chip.on')].map(c=>Number(c.value));
+      r.weekdays = getChips(weekdays);
     }
-    if(r.type === 'monthlyDay') r.day = Number(day.value);
-    if(r.type === 'monthlyWeekday'){ r.week = Number(week.value); r.weekday = Number(weekday.value); }
+    if(r.type === 'monthlyDay') r.dates = choreSortUnique(getChips(dates));
+    if(r.type === 'monthlyWeekday'){
+      r.weeks = choreSortUnique(getChips(weeks));
+      r.weekdays = choreSortUnique(getChips(monthWeekdays), choreWeekdayOrder);
+    }
     if(r.type === 'afterDone') r.days = Number(days.value);
     if(['daily','weekly','afterDone'].includes(r.type)) r.start = start.value || todayStr();
     return r;
