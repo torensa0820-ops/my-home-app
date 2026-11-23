@@ -178,7 +178,7 @@ function calHolidays(from, to) {
 //   labelName：説明欄の「ラベル：」の名前（画面ではこれと colorId からラベルを決め直す。ラベルを直してもすぐ合うように）
 function calEventOut(ev, labels, master) {
   const allDay = !!(ev.start && ev.start.date);
-  const meta = calParseDescription(ev.description);
+  const meta = calParseDescription(ev.description, labels);
   const label = calLabelFor(labels, meta.labelName, ev.colorId);
   return {
     id: ev.id,
@@ -200,7 +200,10 @@ function calEventOut(ev, labels, master) {
 // 説明欄を「入れた人」「ラベル」「メモ」に分ける
 // 先頭の行のうち「入れた人：」「ラベル：」で始まるもの（「／」で区切って1行に並べた形も）をメタ情報として読み、その後の空行を飛ばした残りをメモにする
 // note：ラベルの後ろのかっこ書き（「（TimeTreeから移行）」など）。アプリで直したときも残す
-function calParseDescription(desc) {
+//   切り分けるのは最後のかっこだけ。ラベル名そのものにかっこがある（「仕事（れん）」）ので、ラベルの一覧（labels）の名前と
+//   完全に一致するときは切り分けない（「仕事（あず）（TimeTreeから移行・アーカイブ）」→ 名前「仕事（あず）」、note「（TimeTreeから移行・アーカイブ）」）
+function calParseDescription(desc, labels) {
+  const names = (labels || []).map(l => normText(l.name));
   const text = calPlainText(desc);
   const lines = text.split("\n");
   const out = { author: "", together: false, labelName: "", note: "", memo: "" };
@@ -214,9 +217,10 @@ function calParseDescription(desc) {
         out.together = /参加\s*[：:]\s*2人/.test(v);
         out.author = v.replace(/[（(].*$/, "").trim();
       } else {
-        const m = v.match(/^(.*?)\s*([（(].*[）)])\s*$/);
-        out.labelName = (m ? m[1] : v).trim();
-        out.note = m ? m[2] : "";
+        const whole = v.trim();
+        const m = names.indexOf(normText(whole)) !== -1 ? null : whole.match(/^(.*?)\s*([（(][^（）()]*[）)])\s*$/);
+        out.labelName = m && m[1].trim() ? m[1].trim() : whole;
+        out.note = m && m[1].trim() ? m[2] : "";
       }
     });
   }
@@ -306,7 +310,7 @@ function calendarAction(ss, data) {
   }
 
   const ev = Calendar.Events.get(CAL_SHARED_ID, String(data.id));
-  const note = calParseDescription(ev.description).note; // 「（TimeTreeから移行）」などは残す
+  const note = calParseDescription(ev.description, labels).note; // 「（TimeTreeから移行）」などは残す
   const res = calResource(input, note);
   if (ev.recurringEventId && data.scope === "all") {
     const master = Calendar.Events.get(CAL_SHARED_ID, ev.recurringEventId);
