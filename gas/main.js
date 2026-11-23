@@ -2,7 +2,7 @@
 // Webアプリの入口：画面（GitHub Pages）からのリクエストを振り分ける
 //   doGet  … データの取得（action で種類を指定）
 //   doPost … データの書き込み（type と action で種類を指定）
-// 各処理は stock.js / receipt.js / tags.js / reminder.js にある
+// 各処理は stock.js / receipt.js / tags.js / reminder.js / calendar.js にある
 // =========================================================
 
 function doGet(e) {
@@ -14,7 +14,13 @@ function doGet(e) {
       reminders: getReminders(),
       stockImports: getStockImports(),
       coupons: getCoupons(),
+      calendarLabels: getCalendarLabels(),
     });
+  }
+  // 予定（共有カレンダー）：from〜to の予定と祝日
+  if (p.action === "getCalendar") {
+    try { return jsonOutput(getCalendar(p)); }
+    catch (err) { return jsonOutput({ status: "error", message: err.toString() }); }
   }
   if (p.action === "getStock") return jsonOutput(getStockRows());
   if (p.action === "getReminders") return jsonOutput(getReminders());
@@ -52,6 +58,10 @@ function doPost(e) {
       return jsonOutput({ status: "success", list: reminderListAction(ss, data) });
     } else if (data.type === "reminderCategory") {
       return jsonOutput({ status: "success", category: reminderCategoryAction(ss, data) });
+    } else if (data.type === "calendar") {
+      return jsonOutput({ status: "success", event: calendarAction(ss, data) });
+    } else if (data.type === "calendarLabel") {
+      return jsonOutput({ status: "success", label: calendarLabelAction(ss, data) });
     } else if (data.type === "tag") {
       return jsonOutput({ status: "success", count: manageTags(ss, data) });
     } else {

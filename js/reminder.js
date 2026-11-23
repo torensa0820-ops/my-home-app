@@ -170,6 +170,7 @@ function todoTabActive(){
 }
 // リストのカードと、開いているリストの画面を描き直す。画面が動いている間は、動き終わってから描く
 function renderTodo(){
+  if(typeof calTodosChanged === 'function') calTodosChanged(); // 予定タブにも期限のあるやることを出している（js/calendar.js）
   if(todoStack.busy()){
     if(!renderTodo.waiting){
       renderTodo.waiting = true;
@@ -342,7 +343,7 @@ function todoItemRow(i, list, done, stock){
     else if(rule) meta.push('該当する日がありません');
     if(i.cycle) meta.push(i.cycle);
   }
-  if(i.assignee) meta.push(i.assignee);
+  if(i.assignee) meta.push(personName(i.assignee));
   if(i.memo) meta.push(i.memo);
   const marks = stock && !done ? todoShopMarks(i, stock) : [];
   const main = h('div', {class:'todo-main', onclick:()=>openSheet('todo', tmTodoItemView, i, list)},
@@ -496,12 +497,12 @@ function tmTodoItemView(i, list){
     ? cs.map(c=>todoListsIn(c, true).filter(movable)).map((ls, n)=>ls.length ? h('optgroup', {label:cs[n].name}, ls.map(listOption)) : '')
     : todo.lists.filter(movable).sort(todoBySort).map(listOption));
   listSel.value = String(list.id);
-  // 担当（なし・本人・彼女）
+  // 担当（なし・本人・彼女。画面では れん・あず と出す）
   let assignee = i ? (i.assignee || '') : '';
   const assigneeSeg = h('div', {class:'seg'}, ['', ...TODO_ASSIGNEES].map(a=>h('button', {type:'button', class:a === assignee ? 'on' : '', onclick:e=>{
     assignee = a;
     assigneeSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on', b === e.currentTarget));
-  }}, a || 'なし')));
+  }}, a ? personName(a) : 'なし')));
   // 期限：期限なし・1回だけ（日付と、任意で時刻）・くり返す（周期の入力欄）
   const rule = i ? todoRule(i) : null;
   const due = i && !rule ? todoDue(i) : null;

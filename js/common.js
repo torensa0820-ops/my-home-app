@@ -165,6 +165,10 @@ function uniqSorted(values){
   return [...new Set(values.map(v=>String(v ?? '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
 }
 
+// 担当（シートの値は 本人 / 彼女）を、画面では名前で出す（予定の「入れた人」と同じ呼び方）
+const PERSON_NAMES = {'本人':'れん', '彼女':'あず'};
+function personName(v){ return PERSON_NAMES[v] || v || ''; }
+
 function todayStr(){ const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 
 // 要素を作る小さなヘルパー。文字列の子要素はテキストとして入るのでエスケープ不要

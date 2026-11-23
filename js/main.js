@@ -4,7 +4,8 @@
 const TAB_INFO = {
   stock:{title:'在庫管理', sub:'商品名をタップで編集・＋−で数量を更新'},
   coupon:{title:'クーポン', sub:'使ったら「使った」・不要なら「不要」'},
-  todo:TODO_INFO
+  todo:TODO_INFO,
+  cal:CAL_INFO
 };
 // タブの画面は、タブバーと同じ並びで横に並んでいるものとして動かす（右のタブを押したら右から入る）
 const tabbar = document.querySelector('nav.tabbar');
@@ -183,6 +184,7 @@ function selectTab(tab){
   }
   springThumb(TAB_ORDER.indexOf(tab));
   if(tab === 'todo') todoTabShown(again);
+  if(tab === 'cal') calTabShown(again);
 }
 // 指やマウスはバーに重ねたスイッチ（.tab-haptic）に当たるので、ボタンの click はキーボードで押したときだけ
 // （指で押したときは、下の「タブバーを指で押す・ドラッグする」で切り替える）
@@ -316,6 +318,7 @@ function endTabDrag(e, cancel){
   tabSliding = finish;
   springThumb(to, pos=>moveTabContent(d.heads, pos, lo, hi), finish);
   if(to !== d.start && TAB_ORDER[to] === 'todo') todoTabShown(false);
+  if(to !== d.start && TAB_ORDER[to] === 'cal') calTabShown(false);
 }
 window.addEventListener('pointerup', e=>endTabDrag(e, false));
 window.addEventListener('pointercancel', e=>endTabDrag(e, true));
@@ -340,9 +343,11 @@ getFromGas('action=getAll')
     loadStockImports(all.stockImports || {pending:[], auto:[]});
     loadCoupons(all.coupons || []);
     loadReminders(all.reminders);
+    loadCalLabels(all.calendarLabels || []); // 予定は続けて今月の前後を読み始める
   })
   .catch(err=>{
     document.getElementById('stock-list').replaceChildren(loadErrorView(err, ()=>{ reloadList('stock-list', loadStock); loadStockImports(); }));
     document.getElementById('coupons').replaceChildren(loadErrorView(err, ()=>reloadList('coupons', loadCoupons)));
     todoShowLoadError(err);
+    calShowLoadError(err);
   });

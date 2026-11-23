@@ -11,6 +11,8 @@
   --coupon-dim:#3A4A5E; /* 指定の #3C4C61 では --coupon の文字が 4.42:1 になるため少し暗くした */
   --chore:#E2BC7A;
   --chore-dim:#57492F;
+  --cal:#C9A6E4;     /* 予定タブ（--bg の上で 6.5:1） */
+  --cal-dim:#4A3D57; /* --cal の文字が 4.7:1 */
   --danger:#EE9F94;
   --danger-dim:#5A3A37;
   --on-accent:#22262B; /* アクセント色の上に載る文字 */
@@ -112,7 +114,7 @@ label.check input{width:18px;height:18px;accent-color:var(--chore);}
 form{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;}
 .field{margin-bottom:12px;}
 .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;}
-input[type=text],input[type=number],input[type=date],input[type=time],select{width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 12px;font-size:16px;appearance:none;}
+input[type=text],input[type=number],input[type=date],input[type=time],select,textarea{width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 12px;font-size:16px;appearance:none;}
 select{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;}
 .hybrid-input{margin-top:8px;display:none;}
 .form-note{margin:6px 0 0;font-size:12px;color:var(--muted);line-height:1.6;}
@@ -176,7 +178,9 @@ nav.tabbar{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-t
 nav.tabbar[data-active="stock"]{--thumb:var(--stock);}
 nav.tabbar[data-active="coupon"]{--thumb:var(--coupon);}
 nav.tabbar[data-active="todo"]{--thumb:var(--chore);}
-.tab-thumb{position:absolute;left:6px;top:6px;width:calc((100% - 20px) / 3);height:54px;border-radius:999px;pointer-events:none;will-change:transform;
+nav.tabbar[data-active="cal"]{--thumb:var(--cal);}
+/* 幅はタブ1つ分（バーの左右の余白 6px×2 と、ボタンの間 4px×3 を引いて4等分） */
+.tab-thumb{position:absolute;left:6px;top:6px;width:calc((100% - 24px) / 4);height:54px;border-radius:999px;pointer-events:none;will-change:transform;
   /* 濃さは、バーの上でタブの色の文字が 4.5:1 以上になる 16% まで */
   background:color-mix(in srgb, var(--thumb) 16%, transparent);
   box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--thumb) 45%, transparent),inset 0 1px 0 rgba(255,255,255,.12);
@@ -191,6 +195,7 @@ nav.tabbar button svg{width:24px;height:24px;}
 nav.tabbar[data-active="stock"] button[data-tab="stock"]{color:var(--stock);}
 nav.tabbar[data-active="coupon"] button[data-tab="coupon"]{color:var(--coupon);}
 nav.tabbar[data-active="todo"] button[data-tab="todo"]{color:var(--chore);}
+nav.tabbar[data-active="cal"] button[data-tab="cal"]{color:var(--cal);}
 
 .list-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;}
 /* 在庫のカテゴリのタブ：1行に並べ、はみ出したら横にスクロールする（画面の端まで流す） */
@@ -472,4 +477,69 @@ header{overflow:hidden;} /* 横にずれた題名で画面が横にスクロー�
 .swap-ghost{position:absolute !important;margin:0 !important;pointer-events:none;}
 /* カテゴリの切り替えで横に送る中身（js/motion.js の slideContent）は、.tab-scroll・.nav-page の overflow-x:hidden で画面の外を隠す */
 #tm-backdrop > .sheet{overflow:hidden;} /* 横に出入りする中身をシートの外に出さない */
-.tm-body{background:var(--surface);} /* 前面の中身で後ろの中身を隠す */
+.tm-body{background:var(--surface);}
+
+/* ---------- 予定タブ（js/calendar.js） ---------- */
+/* 上に月の切り替え、その下に月のマス目（6週固定）、そのさらに下に選んだ日の一覧 */
+#cal-panel .fab{background:var(--cal);}
+#tm-backdrop[data-sheet="cal"] .seg button.on{background:var(--cal-dim);color:var(--cal);}
+#tm-backdrop[data-sheet="cal"] label.check input{accent-color:var(--cal);}
+textarea{resize:vertical;line-height:1.5;}
+.cal-head{display:flex;align-items:center;gap:6px;margin:0 0 8px;}
+.cal-title{flex:1;min-width:0;text-align:center;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;}
+.cal-nav{width:36px;height:36px;flex-shrink:0;border:none;border-radius:50%;background:var(--surface);color:var(--text);font-size:20px;font-weight:700;line-height:1;padding:0;}
+.cal-nav:active{background:var(--surface-2);}
+.cal-head .edit-toggle{flex-shrink:0;}
+.cal-today{color:var(--cal);}
+.cal-status{margin:0 0 8px;font-size:12px;color:var(--muted);text-align:center;}
+.cal-status.error{color:var(--danger);display:flex;flex-direction:column;align-items:center;gap:2px;}
+.cal-month{position:relative;margin:0 -8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+.cal-wd{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:11px;font-weight:700;color:var(--muted);text-align:center;padding-bottom:4px;}
+.cal-wd span:first-child{color:var(--danger);}
+.cal-wd span:last-child{color:var(--coupon);}
+/* 高さは js/calendar.js の CAL_ROW_H と合わせる。日付の行 CAL_HEAD_H（30px）の下に、CAL_LINE_H（15px）の行を2つ */
+.cal-week{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:62px;border-top:1px solid var(--border);}
+.cal-cell{position:relative;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;border:none;border-radius:6px;background:none;color:var(--text);font:inherit;padding:0;text-align:left;overflow:hidden;-webkit-tap-highlight-color:transparent;}
+.cal-cell.sel{background:var(--cal-dim);}
+.cal-cell:focus-visible{outline:2px solid var(--cal);outline-offset:-2px;}
+.cal-dn{display:block;text-align:center;font-size:12px;font-weight:700;line-height:18px;margin-top:2px;font-variant-numeric:tabular-nums;}
+.cal-dn i{font-style:normal;display:inline-block;min-width:20px;height:18px;padding:0 3px;border-radius:9px;}
+.cal-cell.sun .cal-dn,.cal-cell.hol .cal-dn{color:var(--danger);}
+.cal-cell.sat .cal-dn{color:var(--coupon);}
+.cal-cell.today .cal-dn i{background:var(--cal);color:var(--on-accent);}
+.cal-cell.other > *{opacity:.4;}
+.cal-hn{display:block;height:10px;font-size:8px;line-height:10px;text-align:center;color:var(--danger);white-space:nowrap;overflow:hidden;}
+.cal-item{position:absolute;left:1px;right:1px;height:14px;display:flex;align-items:center;gap:2px;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;pointer-events:none;}
+.cal-dot{flex-shrink:0;width:5px;height:5px;border-radius:50%;}
+.cal-ring{flex-shrink:0;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--chore);}
+.cal-item.todo{color:var(--chore);}
+.cal-item.late{color:var(--danger);}
+.cal-item.late .cal-ring{border-color:var(--danger);}
+.cal-item.future{opacity:.55;}
+.cal-item.saving,.cal-bar.saving{opacity:.55;}
+.cal-more{position:absolute;z-index:2;right:1px;bottom:1px;padding:0 3px;border-radius:4px;background:var(--bg);font-size:9px;font-weight:700;color:var(--muted);line-height:11px;pointer-events:none;}
+.cal-more-line{padding-left:3px;font-weight:700;color:var(--muted);}
+.cal-bar{position:absolute;z-index:1;height:14px;border-radius:3px;padding:0 3px;font-size:10px;font-weight:600;line-height:14px;color:#fff;white-space:nowrap;overflow:hidden;pointer-events:none;}
+.cal-bar.dark{color:var(--on-accent);}
+.cal-day{margin-top:16px;}
+.cal-day-head{display:flex;align-items:baseline;gap:8px;font-size:16px;font-weight:800;margin-bottom:10px;}
+.cal-day-head small{font-size:12px;font-weight:700;color:var(--danger);}
+.cal-day .chore-month{margin-top:14px;}
+.cal-ev-row{width:100%;display:flex;align-items:stretch;gap:10px;background:var(--surface);border:none;border-radius:14px;padding:10px 12px 10px 10px;margin-bottom:8px;color:var(--text);text-align:left;font:inherit;}
+.cal-ev-row:active{background:var(--surface-2);}
+.cal-ev-row.saving{opacity:.6;}
+.cal-ev-line{flex-shrink:0;width:4px;border-radius:2px;}
+.cal-ev-time{flex-shrink:0;width:44px;display:flex;flex-direction:column;justify-content:center;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}
+.cal-ev-time small{font-size:11px;font-weight:500;color:var(--muted);}
+.cal-ev-main{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;}
+.cal-ev-title{font-size:15px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cal-ev-by{flex-shrink:0;align-self:center;font-size:12px;color:var(--muted);}
+.cal-todo-row.future{opacity:.6;}
+.cal-add-link{display:block;margin:4px 0 0;color:var(--cal);font-size:14px;}
+/* 予定の追加・編集シート */
+.cal-labels{margin-bottom:0 !important;}
+.cal-label-chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);}
+.cal-swatch{width:10px;height:10px;border-radius:50%;background:var(--swatch);flex-shrink:0;}
+#tm-backdrop .chip.cal-label-chip.on{background:var(--cal-dim);color:var(--text);box-shadow:0 0 0 2px var(--swatch);}
+label.check.cal-switch{margin:0 0 12px !important;}
+label.check.cal-switch input{width:auto;height:auto;} /* 前面の中身で後ろの中身を隠す */
