@@ -143,12 +143,14 @@ function calListAll(calendarId, params) {
   return out;
 }
 
-// 祝日（年ごとに CacheService にためる）。[{date: "yyyy-MM-dd", name}]
+// 祝日（年ごとに CacheService にためる）。[{date: "yyyy-MM-dd", name, holiday}]
+// 祝日のカレンダーには七五三・クリスマス・銀行休業日などの記念日（説明欄が「祭日…」）も入っている。
+// 説明欄が「祝日」で始まるものだけ holiday を true にする（画面で赤くするのはこれだけ。記念日は名前だけを薄く出す）
 function calHolidays(from, to) {
   const out = [];
   const cache = CacheService.getScriptCache();
   for (let y = from.getFullYear(); y <= to.getFullYear(); y++) {
-    const key = "calHolidays_" + y;
+    const key = "calHolidays3_" + y;
     let list = null;
     const hit = cache.get(key);
     if (hit) {
@@ -158,7 +160,7 @@ function calHolidays(from, to) {
       try {
         list = calListAll(CAL_HOLIDAY_ID, {
           timeMin: calRfc(new Date(y, 0, 1)), timeMax: calRfc(new Date(y + 1, 0, 1)), singleEvents: true, maxResults: 250,
-        }).map(ev => ({ date: ev.start.date || String(ev.start.dateTime).slice(0, 10), name: ev.summary || "" }));
+        }).map(ev => ({ date: ev.start.date || String(ev.start.dateTime).slice(0, 10), name: ev.summary || "", holiday: /^\s*祝日/.test(ev.description || "") }));
         cache.put(key, JSON.stringify(list), CAL_HOLIDAY_CACHE_SEC);
       } catch (e) {
         Logger.log("祝日を読めませんでした：" + e);
@@ -281,9 +283,13 @@ function calendarAction(ss, data) {
     const ev = Calendar.Events.get(CAL_SHARED_ID, String(data.id));
     if (ev.recurringEventId && data.scope === "following") {
       const master = Calendar.Events.get(CAL_SHARED_ID, ev.recurringEventId);
-      const first = calEventStartKey(master.start) === calEventStartKey(ev.originalStartTime || ev.start);
-      if (first) Calendar.Events.remove(CAL_SHARED_ID, master.id, opts);
-      else Calendar.Events.patch({ recurrence: calWithUntil(master.recurrence, ev.originalStartTime || ev.start) }, CAL_SHARED_ID, master.id, opts);
+      const orig = ev.originalStartTime || ev.start;
+      // この回より前に残る回がなければ（最初の回か、前の回をすべて消してあれば）、繰り返し全体を消す（中身のない繰り返しを残さない）
+      const before = calEventStartKey(master.start) === calEventStartKey(orig) ? [] :
+        (Calendar.Events.instances(CAL_SHARED_ID, master.id, { timeMax: orig.dateTime || calRfc(calParseYmd(orig.date)), maxResults: 1 }).items || [])
+          .filter(x => x.status !== "cancelled");
+      if (!before.length) Calendar.Events.remove(CAL_SHARED_ID, master.id, opts);
+      else Calendar.Events.patch({ recurrence: calWithUntil(master.recurrence, orig) }, CAL_SHARED_ID, master.id, opts);
     } else {
       Calendar.Events.remove(CAL_SHARED_ID, ev.id, opts);
     }

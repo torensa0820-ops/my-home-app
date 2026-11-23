@@ -509,6 +509,7 @@ textarea{resize:vertical;line-height:1.5;}
 .cal-cell.today .cal-dn i{background:var(--cal);color:var(--on-accent);}
 .cal-cell.other > *{opacity:.4;}
 .cal-hn{display:block;height:10px;font-size:8px;line-height:10px;text-align:center;color:var(--danger);white-space:nowrap;overflow:hidden;}
+.cal-hn.obs,.cal-day-head small.obs{color:var(--muted);}
 .cal-item{position:absolute;left:1px;right:1px;height:14px;display:flex;align-items:center;gap:2px;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;pointer-events:none;}
 .cal-dot{flex-shrink:0;width:5px;height:5px;border-radius:50%;}
 .cal-ring{flex-shrink:0;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--chore);}

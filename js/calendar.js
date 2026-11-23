@@ -107,8 +107,12 @@ function calMerge(from, to, d){
   });
   (d.events || []).forEach(ev=>cal.events.set(ev.id, ev));
   [...cal.holidays.keys()].forEach(k=>{ if(k >= from && k <= to) cal.holidays.delete(k); });
-  (d.holidays || []).forEach(x=>cal.holidays.set(x.date, x.name));
+  // 同じ日に祝日と記念日があれば祝日を出す
+  (d.holidays || []).forEach(x=>{ const cur = cal.holidays.get(x.date); if(!cur || !cur.holiday) cal.holidays.set(x.date, x); });
 }
+// その日の祝日・記念日の名前と、祝日か（記念日は赤くしない）
+function calHolidayName(k){ const x = cal.holidays.get(k); return x ? x.name : ''; }
+function calIsHoliday(k){ const x = cal.holidays.get(k); return !!(x && x.holiday); }
 // 表示中の月の前後を読み直す（ほかの月は、次に開いたときに読み直す）
 function calReloadVisible(){
   cal.loaded.clear();
@@ -247,11 +251,11 @@ function calWeekRow(ws, todos){
     if(d.getMonth() !== cal.month) cell.classList.add('other');
     if(d.getDay() === 0) cell.classList.add('sun');
     if(d.getDay() === 6) cell.classList.add('sat');
-    if(cal.holidays.has(k)) cell.classList.add('hol');
+    if(calIsHoliday(k)) cell.classList.add('hol');
     if(k === todayStr()) cell.classList.add('today');
     if(k === cal.sel) cell.classList.add('sel');
-    cell.setAttribute('aria-label', calMd(k) + (cal.holidays.get(k) || ''));
-    cell.append(h('span', {class:'cal-dn'}, h('i', {}, String(d.getDate()))), h('span', {class:'cal-hn'}, cal.holidays.get(k) || ''));
+    cell.setAttribute('aria-label', calMd(k) + calHolidayName(k));
+    cell.append(h('span', {class:'cal-dn'}, h('i', {}, String(d.getDate()))), h('span', {class:'cal-hn' + (calIsHoliday(k) ? '' : ' obs')}, calHolidayName(k)));
     const items = [
       ...events.filter(ev=>!calIsBar(ev) && calStartDay(ev) === k).sort((a, b)=>a.start.localeCompare(b.start)).map(ev=>({ev})),
       ...(todos.get(k) || []).map(t=>({t})),
@@ -324,7 +328,7 @@ function calDayView(todos){
   const k = cal.sel;
   const events = calEventsOn(k);
   const out = h('div', {class:'cal-day'},
-    h('div', {class:'cal-day-head'}, h('span', {}, calMd(k)), cal.holidays.has(k) ? h('small', {}, cal.holidays.get(k)) : ''));
+    h('div', {class:'cal-day-head'}, h('span', {}, calMd(k)), calHolidayName(k) ? h('small', {class:calIsHoliday(k) ? '' : 'obs'}, calHolidayName(k)) : ''));
   if(!events.length && !todos.length) out.append(h('p', {class:'empty-msg small'}, '予定はありません'));
   if(events.length){
     out.append(h('div', {class:'chore-month'}, h('span', {}, '予定')));
