@@ -480,36 +480,43 @@ header{overflow:hidden;} /* 横にずれた題名で画面が横にスクロー�
 .tm-body{background:var(--surface);}
 
 /* ---------- 予定タブ（js/calendar.js） ---------- */
-/* 上に月の切り替え、その下に月のマス目（6週固定）、そのさらに下に選んだ日の一覧 */
-#cal-panel .fab{background:var(--cal);}
+/* 月のマス目（タブバーの上までの高さに5週）と、その上に右から重ねて開く週の一覧。どちらも js/nav-stack.js の画面 */
 #tm-backdrop[data-sheet="cal"] .seg button.on{background:var(--cal-dim);color:var(--cal);}
 #tm-backdrop[data-sheet="cal"] label.check input{accent-color:var(--cal);}
 textarea{resize:vertical;line-height:1.5;}
-.cal-head{display:flex;align-items:center;gap:6px;margin:0 0 8px;}
-.cal-title{flex:1;min-width:0;text-align:center;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;}
+/* 画面全体はスクロールさせず、月は週の並び、週は一覧だけをスクロールする */
+#cal-view .nav-page{display:flex;flex-direction:column;overflow:hidden;padding:12px 8px 0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+.cal-head{display:flex;align-items:center;gap:6px;margin:0 8px 8px;flex-shrink:0;}
+.cal-title{flex:1;min-width:0;text-align:center;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;}
 .cal-nav{width:36px;height:36px;flex-shrink:0;border:none;border-radius:50%;background:var(--surface);color:var(--text);font-size:20px;font-weight:700;line-height:1;padding:0;}
 .cal-nav:active{background:var(--surface-2);}
 .cal-head .edit-toggle{flex-shrink:0;}
 .cal-today{color:var(--cal);}
-.cal-status{margin:0 0 8px;font-size:12px;color:var(--muted);text-align:center;}
+.cal-status{flex-shrink:0;margin:0 0 8px;font-size:12px;color:var(--muted);text-align:center;}
 .cal-status.error{color:var(--danger);display:flex;flex-direction:column;align-items:center;gap:2px;}
-.cal-month{position:relative;margin:0 -8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
-.cal-wd{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:11px;font-weight:700;color:var(--muted);text-align:center;padding-bottom:4px;}
+/* 月：曜日の行と週の並び。下はタブバーの上まで */
+.cal-month{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;margin-bottom:calc(var(--tabbar-h) + 8px);}
+.cal-wd{flex-shrink:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:11px;font-weight:700;color:var(--muted);text-align:center;padding-bottom:4px;}
 .cal-wd span:first-child{color:var(--danger);}
 .cal-wd span:last-child{color:var(--coupon);}
-/* 高さは js/calendar.js の CAL_ROW_H と合わせる。日付の行 CAL_HEAD_H（30px）の下に、CAL_LINE_H（15px）の行を2つ */
-.cal-week{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:62px;border-top:1px solid var(--border);}
+/* 週の並び：1週の高さ（--cal-row-h）は並びの高さの5分の1（js/calendar.js が測って入れる）。どのマスも同じ大きさ
+   6週ある月は6週目が下にはみ出し、上下のスクロールで「1〜5週目」か「2〜6週目」のどちらかに止まる */
+.cal-weeks{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scroll-snap-type:y mandatory;scrollbar-width:none;}
+.cal-weeks::-webkit-scrollbar{display:none;}
+.cal-week{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:var(--cal-row-h);border-top:1px solid var(--border);scroll-snap-align:start;}
 .cal-cell{position:relative;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;border:none;border-radius:6px;background:none;color:var(--text);font:inherit;padding:0;text-align:left;overflow:hidden;-webkit-tap-highlight-color:transparent;}
-.cal-cell.sel{background:var(--cal-dim);}
+.cal-cell:active{background:var(--surface);}
 .cal-cell:focus-visible{outline:2px solid var(--cal);outline-offset:-2px;}
-.cal-dn{display:block;text-align:center;font-size:12px;font-weight:700;line-height:18px;margin-top:2px;font-variant-numeric:tabular-nums;}
-.cal-dn i{font-style:normal;display:inline-block;min-width:20px;height:18px;padding:0 3px;border-radius:9px;}
-.cal-cell.sun .cal-dn,.cal-cell.hol .cal-dn{color:var(--danger);}
-.cal-cell.sat .cal-dn{color:var(--coupon);}
-.cal-cell.today .cal-dn i{background:var(--cal);color:var(--on-accent);}
+/* 日付は左上、祝日・記念日の名前はその右（入らない分は切るだけで「…」は付けない）。高さは js/calendar.js の CAL_HEAD_H と合わせる */
+.cal-dh{display:flex;align-items:center;gap:2px;height:20px;padding:2px 2px 0;white-space:nowrap;overflow:hidden;}
+.cal-dh i{flex-shrink:0;font-style:normal;min-width:18px;height:18px;padding:0 3px;border-radius:9px;text-align:center;font-size:12px;font-weight:700;line-height:18px;font-variant-numeric:tabular-nums;}
+.cal-dh small{min-width:0;overflow:hidden;font-size:8px;line-height:10px;color:var(--danger);}
+.cal-dh small.obs{color:var(--muted);}
+.cal-cell.sun .cal-dh i,.cal-cell.hol .cal-dh i{color:var(--danger);}
+.cal-cell.sat .cal-dh i{color:var(--coupon);}
+.cal-cell.today .cal-dh i{background:var(--cal);color:var(--on-accent);}
 .cal-cell.other > *{opacity:.4;}
-.cal-hn{display:block;height:10px;font-size:8px;line-height:10px;text-align:center;color:var(--danger);white-space:nowrap;overflow:hidden;}
-.cal-hn.obs,.cal-day-head small.obs{color:var(--muted);}
+/* 予定とやることの行（高さは js/calendar.js の CAL_LINE_H と合わせる） */
 .cal-item{position:absolute;left:1px;right:1px;height:14px;display:flex;align-items:center;gap:2px;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;pointer-events:none;}
 .cal-dot{flex-shrink:0;width:5px;height:5px;border-radius:50%;}
 .cal-ring{flex-shrink:0;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--chore);}
@@ -522,21 +529,40 @@ textarea{resize:vertical;line-height:1.5;}
 .cal-more-line{padding-left:3px;font-weight:700;color:var(--muted);}
 .cal-bar{position:absolute;z-index:1;height:14px;border-radius:3px;padding:0 3px;font-size:10px;font-weight:600;line-height:14px;color:#fff;white-space:nowrap;overflow:hidden;pointer-events:none;}
 .cal-bar.dark{color:var(--on-accent);}
-.cal-day{margin-top:16px;}
-.cal-day-head{display:flex;align-items:baseline;gap:8px;font-size:16px;font-weight:800;margin-bottom:10px;}
-.cal-day-head small{font-size:12px;font-weight:700;color:var(--danger);}
-.cal-day .chore-month{margin-top:14px;}
-.cal-ev-row{width:100%;display:flex;align-items:stretch;gap:10px;background:var(--surface);border:none;border-radius:14px;padding:10px 12px 10px 10px;margin-bottom:8px;color:var(--text);text-align:left;font:inherit;}
-.cal-ev-row:active{background:var(--surface-2);}
-.cal-ev-row.saving{opacity:.6;}
-.cal-ev-line{flex-shrink:0;width:4px;border-radius:2px;}
-.cal-ev-time{flex-shrink:0;width:44px;display:flex;flex-direction:column;justify-content:center;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}
-.cal-ev-time small{font-size:11px;font-weight:500;color:var(--muted);}
-.cal-ev-main{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;}
-.cal-ev-title{font-size:15px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.cal-ev-by{flex-shrink:0;align-self:center;font-size:12px;color:var(--muted);}
-.cal-todo-row.future{opacity:.6;}
-.cal-add-link{display:block;margin:4px 0 0;color:var(--cal);font-size:14px;}
+/* 週の一覧：1日1行で、前後の週と切れ目なく続ける */
+.cal-back{flex-shrink:0;color:var(--cal);font-size:14px;padding:4px 0;}
+.cal-wtitle{font-size:15px;}
+.cal-wscroll{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 4px calc(var(--tabbar-h) + 16px);}
+/* 行の高さは一定（--cal-wrow-h。js/calendar.js の CAL_W_ROW_H）。広げた行だけ中身の高さ */
+.cal-wrow{position:relative;display:flex;gap:6px;height:var(--cal-wrow-h);overflow:hidden;border-top:1px solid var(--border);-webkit-tap-highlight-color:transparent;}
+.cal-wrow.open{height:auto;background:color-mix(in srgb, var(--cal) 7%, transparent);}
+/* 日付の列：数字（今日は丸）と曜日を上に、祝日名をその下に。祝日名は省略しない（入らなければ js/calendar.js が文字を小さくする） */
+.cal-wdate{width:56px;flex-shrink:0;padding:6px 0 0 2px;}
+.cal-wnum{display:flex;align-items:baseline;gap:3px;}
+.cal-wnum b{min-width:26px;height:26px;line-height:26px;text-align:center;border-radius:13px;font-size:16px;font-weight:800;font-variant-numeric:tabular-nums;}
+.cal-wnum span{font-size:11px;font-weight:700;color:var(--muted);}
+.cal-wrow.sun .cal-wnum,.cal-wrow.hol .cal-wnum,.cal-wrow.sun .cal-wnum span,.cal-wrow.hol .cal-wnum span{color:var(--danger);}
+.cal-wrow.sat .cal-wnum,.cal-wrow.sat .cal-wnum span{color:var(--coupon);}
+.cal-wrow.today .cal-wnum b{background:var(--cal);color:var(--on-accent);}
+.cal-whn{margin-top:2px;padding-left:2px;font-size:9px;line-height:1.2;color:var(--danger);white-space:pre-line;overflow-wrap:anywhere;}
+.cal-whn.obs{color:var(--muted);}
+/* 予定とやることの並び（上下の余白・1件の高さ・間は CAL_W_ROW_H と合わせる） */
+.cal-witems{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:6px 0;}
+.cal-wit{display:flex;align-items:center;gap:6px;height:21px;flex-shrink:0;min-width:0;font-size:13px;}
+.cal-wit.saving{opacity:.55;}
+.cal-wln{flex-shrink:0;width:3px;height:15px;border-radius:2px;}
+.cal-wtm{flex-shrink:0;width:38px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.cal-wtt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.cal-wpill{max-width:100%;padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;line-height:17px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.cal-wpill.dark{color:var(--on-accent);}
+.cal-wit.todo .cal-wtt{color:var(--chore);}
+.cal-wit.late .cal-wtt{color:var(--danger);}
+.cal-wit.future{opacity:.55;}
+/* やることの完了の丸（押せるところは丸より広めに取る） */
+.cal-wcheck{flex-shrink:0;width:32px;height:21px;margin-right:-4px;border:none;background:none;padding:0;display:flex;align-items:center;justify-content:center;}
+.cal-wcheck::before{content:"";width:18px;height:18px;border-radius:50%;border:2px solid var(--chore);}
+.cal-wit.late .cal-wcheck::before{border-color:var(--danger);}
+.cal-wmore{flex-shrink:0;height:21px;line-height:21px;padding-left:9px;font-size:12px;font-weight:700;color:var(--muted);}
 /* 予定の追加・編集シート */
 .cal-labels{margin-bottom:0 !important;}
 .cal-label-chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);}
