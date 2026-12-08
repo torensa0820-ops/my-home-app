@@ -76,7 +76,65 @@ function checkExpirationAndNotifyDiscord() {
 
   const message = "@everyone 【賞味期限アラート】期限が迫っている食材があります！\n" + lines.join("\n");
 
-  sendDiscordMessage(message, "EXPIRATION");
+  sendDiscordMessageOrRetryLater(message, "EXPIRATION");
+}
+
+// ---------------------------------------------------------
+// レート制限（429）で送れなかった通知を、あとで送り直す
+// Apps Script は送信元の IP を多くの利用者と共有しているため、Cloudflare に
+// IP ごと止められる（error code: 1015）ことがある。数秒〜数十秒の再送では解けないので、
+// 内容をスクリプトプロパティに残し、30分後の一回だけのトリガーで送り直す（最大6回＝約3時間）。
+// 送り直しでも送れなかったときだけエラーを投げる（失敗メールが届く）。
+// ---------------------------------------------------------
+const DISCORD_PENDING_PROP = "DISCORD_PENDING_NOTIFY";
+const DISCORD_RETRY_HANDLER = "retryPendingDiscordNotify";
+const DISCORD_RETRY_INTERVAL_MIN = 30;
+const DISCORD_RETRY_MAX = 6;
+
+function sendDiscordMessageOrRetryLater(content, channel) {
+  try {
+    sendDiscordMessage(content, channel);
+  } catch (e) {
+    if (e.httpCode !== 429) throw e;
+    queueDiscordRetry_({ content: content, channel: channel, tries: 0 });
+    Logger.log(`レート制限のため送れませんでした。${DISCORD_RETRY_INTERVAL_MIN}分後に送り直します。`);
+  }
+}
+
+// 一回だけのトリガーから呼ばれる。たまっている通知を送り直す
+function retryPendingDiscordNotify() {
+  deleteDiscordRetryTriggers_();
+  const props = PropertiesService.getScriptProperties();
+  const list = JSON.parse(props.getProperty(DISCORD_PENDING_PROP) || "[]");
+  props.deleteProperty(DISCORD_PENDING_PROP);
+  const failed = [];
+  list.forEach(item => {
+    try {
+      sendDiscordMessage(item.content, item.channel);
+    } catch (e) {
+      item.tries = (item.tries || 0) + 1;
+      if (e.httpCode === 429 && item.tries < DISCORD_RETRY_MAX) queueDiscordRetry_(item);
+      else failed.push(e.message);
+    }
+  });
+  if (failed.length) throw new Error(`送り直しても送れませんでした：${failed.join(" / ")}`);
+}
+
+function queueDiscordRetry_(item) {
+  const props = PropertiesService.getScriptProperties();
+  const list = JSON.parse(props.getProperty(DISCORD_PENDING_PROP) || "[]");
+  // 同じチャンネルの古い通知は新しい内容で置きかえる（翌日の通知と二重にしない）
+  const rest = list.filter(x => x.channel !== item.channel);
+  rest.push(item);
+  props.setProperty(DISCORD_PENDING_PROP, JSON.stringify(rest));
+  deleteDiscordRetryTriggers_();
+  ScriptApp.newTrigger(DISCORD_RETRY_HANDLER).timeBased().after(DISCORD_RETRY_INTERVAL_MIN * 60 * 1000).create();
+}
+
+function deleteDiscordRetryTriggers_() {
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === DISCORD_RETRY_HANDLER)
+    .forEach(t => ScriptApp.deleteTrigger(t));
 }
 
 // 【修正】スプレッドシートの表記に関わらず、確実に日本時間のDateオブジェクトに正規化する
@@ -128,7 +186,9 @@ function sendDiscordPayload(payload, channel) {
 
     if (code !== 429 || attempt === MAX_RETRIES) {
       Logger.log(`Discordの応答（HTTP ${code}）: ${res.getContentText()}`);
-      throw new Error(`Discordへの送信に失敗しました（HTTP ${code}）: ${res.getContentText().slice(0, 200)}`);
+      const err = new Error(`Discordへの送信に失敗しました（HTTP ${code}）: ${res.getContentText().slice(0, 200)}`);
+      err.httpCode = code;
+      throw err;
     }
 
     // Retry-Afterヘッダ（秒）があれば従い、なければ 5秒→10秒→20秒 と待つ（最大60秒）
