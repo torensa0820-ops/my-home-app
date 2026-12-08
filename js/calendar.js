@@ -560,11 +560,9 @@ function calFitHolidayNames(root){
     }
   });
 }
+// 見出しの週（月をまたいでもまたがなくても「12/6〜12/12」の形）
 function calWeekTitle(ws){
-  const we = calAdd(ws, 6);
-  return ws.getMonth() === we.getMonth()
-    ? `${ws.getMonth() + 1}月${ws.getDate()}日〜${we.getDate()}日`
-    : `${calMdShort(calKey(ws))}〜${calMdShort(calKey(we))}`;
+  return `${calMdShort(calKey(ws))}〜${calMdShort(calKey(calAdd(ws, 6)))}`;
 }
 // 上の端に見えている行の番号
 function calWeekTopIndex(){
