@@ -1,5 +1,5 @@
 // =========================================================
-// 天気の通知：毎朝の天気・傘・洗濯・花粉・警報・台風・電車・くらしログを Discord に1通で送る
+// 天気の通知：毎朝の天気・傘・洗濯・花粉・警報・台風・電車・くらしログ・今日明日の予定・カード予算を Discord に1通で送る
 // ・朝（WX_MORNING_TIME）：1日の通知
 // ・朝の通勤時間（WX_TRAIN_WATCH）：電車の運行情報が変わったときだけ追加で送る
 // ・夜（WX_EVENING_TIME）：翌日に警報・台風・大雨・強風・計画運休などがあるときだけ送る
@@ -189,6 +189,8 @@ function collectWeatherData(now) {
   d.jrNotices = WX_TRAIN_ENABLED ? tryGet("JRのお知らせ", fetchJrNotices) : null;
   d.chores = tryGet("家事", () => readTodayChores(now));
   d.expiring = tryGet("賞味期限", () => readExpiringStock(now));
+  d.events = tryGet("予定", () => readBriefingEvents(now));
+  d.card = tryGet("カード予算", () => readCardBriefing(now));
   return d;
 }
 
@@ -659,6 +661,40 @@ function readExpiringStock(now) {
   return out.sort((a, b) => a.days - b.days);
 }
 
+// ---- 朝のブリーフィング：予定・カード予算 ----
+
+// 共有カレンダー「新アズールレーン」（CAL_SHARED_ID）の今日・明日の予定（マイカレンダーは読まない）
+// 返り値：[{ day: "yyyy-MM-dd", allDay, time: "H:mm", title, until: "M/d" か null }]（日・終日が先・開始時刻の順）
+// 前の日から続いている予定は今日の分として1回だけ出す
+function readBriefingEvents(now) {
+  const today = wxFmt(now, "yyyy-MM-dd");
+  const from = calParseYmd(today);
+  const items = calListAll(CAL_SHARED_ID, {
+    timeMin: calRfc(from), timeMax: calRfc(calAddDays(from, 2)), singleEvents: true, orderBy: "startTime", maxResults: 250,
+  });
+  return items.filter(ev => ev.status !== "cancelled" && ev.start).map(ev => {
+    const allDay = !!ev.start.date;
+    const start = calYmdOf(ev.start);
+    // 終日の予定の end.date は次の日（含まない）なので1日戻す
+    const last = allDay ? wxShiftDate(ev.end.date, -1) : start;
+    return {
+      day: start < today ? today : start,
+      allDay: allDay,
+      time: allDay ? "" : wxFmt(new Date(ev.start.dateTime), "H:mm"),
+      title: String(ev.summary || "").trim() || "（タイトルなし）", // normText（NFKC）だと「配達：」の「：」が半角になるので使わない
+      until: last > start ? wxFmt(new Date(last + "T12:00:00+09:00"), "M/d") : null,
+      key: allDay ? 0 : new Date(ev.start.dateTime).getTime(),
+    };
+  }).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : a.key - b.key);
+}
+
+// 今月のカード予算（card-budget.js の cardBudgetSummary）。「カード利用」シートがなければ null
+function readCardBriefing(now) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(CARD_SHEET_USAGE)) return null;
+  return cardBudgetSummary(ss, cardYmd(now).slice(0, 7), now, readCardUsages(ss));
+}
+
 // =========================================================
 // 判定（データ → 短い文）
 // =========================================================
@@ -860,8 +896,8 @@ function buildMorningPayload(d, now) {
   const trainLines = wxTrainBlock(d);
   lines.push(...trainLines.lines);
 
-  // くらしログ
-  const life = wxLifeLines(d);
+  // くらしログ（家事・在庫）・予定・カード予算
+  const life = wxLifeLines(d).concat(wxEventLines(d, now), wxCardLines(d));
   if (life.length) lines.push("", ...life);
 
   if (d.errors.length) lines.push("", `（取得できなかった情報：${d.errors.join("・")}）`);
@@ -925,6 +961,41 @@ function wxLifeLines(d) {
     out.push(`🥛 期限が近い：${names.join("、")}${exp.length > 4 ? ` ほか${exp.length - 4}件` : ""}`);
   }
   return out;
+}
+
+const WX_EVENT_MAX = 6; // 今日・明日で並べる予定の数（超えた分は「ほかN件」）
+
+// 今日・明日の予定（読めなかったときは何も出さない。「取得できなかった情報」に出る）
+function wxEventLines(d, now) {
+  if (!d.events) return [];
+  const today = wxFmt(now, "yyyy-MM-dd");
+  const days = [today, wxShiftDate(today, 1)];
+  if (!d.events.length) return ["🗓 今日・明日の予定：なし"];
+  const out = [];
+  let left = WX_EVENT_MAX;
+  days.forEach((day, i) => {
+    const evs = d.events.filter(e => e.day === day);
+    const t = new Date(day + "T12:00:00+09:00");
+    const head = `🗓 ${i ? "明日" : "今日"} ${wxFmt(t, "M/d")}(${wxWeekday(t)})`;
+    if (!evs.length) { out.push(`${head}：予定なし`); return; }
+    out.push(head);
+    const shown = evs.slice(0, Math.max(left, 0));
+    shown.forEach(e => out.push(`・${e.allDay ? "終日" : e.time} ${cardEscape(e.title)}${e.until ? `（〜${e.until}）` : ""}`));
+    if (evs.length > shown.length) out.push(`・ほか${evs.length - shown.length}件`);
+    left -= shown.length;
+  });
+  return out;
+}
+
+// 今月のカード予算を1行（card-budget.js の cardBudgetSummary の結果から）
+function wxCardLines(d) {
+  const s = d.card;
+  if (!s) return [];
+  const yen = n => `${n < 0 ? "−" : ""}${Math.abs(Math.round(n)).toLocaleString("ja-JP")}円`;
+  const mm = Number(s.month.slice(5, 7));
+  if (s.budget === null) return [`💳 カード：今月の予算が未設定（${mm}月の利用合計 ${yen(s.total)}）`];
+  const rest = s.free < 0 ? `**${yen(s.free)}（予算オーバー）**` : `**${yen(s.free)}**・1日あたりの目安 ${yen(s.perDay)}（残り${s.daysLeft}日）`;
+  return [`💳 カード：${mm}月の利用合計 ${yen(s.total)}／予算 ${yen(s.budget)}・自由に使える残り ${rest}`];
 }
 
 // 夜の注意：明日に気をつけることがあるときだけ作る（なければ null）
