@@ -130,7 +130,8 @@ select{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),
 
 /* タグ管理シート */
 .sheet.tall{height:85%;display:flex;flex-direction:column;padding-bottom:calc(14px + var(--safe-bottom));}
-.tm-head{display:grid;grid-template-columns:72px 1fr 72px;align-items:center;margin-bottom:12px;}
+/* 題名は中央の列に収まるだけの幅をとる（左右の列は同じ幅で、ボタンが入るだけは必ず残す）。収まらないほど長いときだけ「…」にする */
+.tm-head{display:grid;grid-template-columns:minmax(max-content,1fr) minmax(0,auto) minmax(max-content,1fr);column-gap:8px;align-items:center;margin-bottom:12px;}
 .tm-head h2{margin:0;text-align:center;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .tm-head .text-btn:last-child{justify-self:end;}
 .tm-body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;}
@@ -355,11 +356,26 @@ body[data-compose="form"] #stock-panel .card-info{cursor:copy;}
 /* 撮影 */
 .photo-input{position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0;}
 .capture-kind{background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px;}
-.capture-label{font-size:15px;font-weight:700;margin-bottom:10px;}
+.capture-kind .capture-main{margin-top:12px;}
+.capture-seg button{padding:9px 0;font-size:14px;}
+.sheet .capture-hint{margin:8px 2px 0;}
 .capture-pair{display:flex;gap:8px;margin-bottom:8px;}
 .capture-pair > *{flex:1;margin-top:0;}
 .capture-main{padding:13px;}
-.capture-kind .capture-pair{margin-bottom:0;}
+/* 郵便物の送る前に隠す画面：写真を中に収め、上をドラッグして黒い四角を描く */
+.redact-stage{height:100%;display:flex;align-items:center;justify-content:center;touch-action:none;}
+.redact-pad{position:relative;flex-shrink:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair;border-radius:4px;overflow:hidden;background:var(--surface-2);}
+.redact-img{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none;}
+.redact-layer{position:absolute;inset:0;pointer-events:none;}
+.redact-rect{position:absolute;background:#000;}
+.redact-frame{position:absolute;pointer-events:none;border:2px solid #fff;outline:1px solid #000;box-sizing:border-box;}
+.redact-frame[hidden]{display:none;}
+.sheet .redact-note{margin:0 0 10px;}
+.redact-count{display:block;margin-top:2px;color:var(--text);font-weight:700;}
+/* 郵便物の読み取り結果 */
+.mail-fields{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;}
+.mail-fields dt{font-size:12px;color:var(--muted);font-weight:600;padding-top:1px;}
+.mail-fields dd{margin:0;min-width:0;white-space:pre-wrap;word-break:break-all;}
 .capture-status{background:var(--coupon-dim);color:var(--coupon);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:13px;font-weight:700;}
 .capture-summary{margin-top:20px;}
 /* クーポンの候補（内容と期間をその場で直す） */

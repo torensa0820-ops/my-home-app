@@ -1,5 +1,6 @@
 // =========================================================
-// レシート・クーポンの写真：画面で撮った写真をドライブに保存し、夜に Claude が読み取った結果を確認する
+// レシート・クーポン・郵便物の写真：画面で撮った写真をドライブに保存し、夜に Claude が読み取った結果を確認する
+// 郵便物（役所・銀行などの大事な通知）は、読み取った内容を Claude が「郵便物」シートに書き、画面は表示だけ
 //
 // 流れ
 //   1. 画面で撮った写真を uploadReceipt でドライブ（スクリプトプロパティ RECEIPT_FOLDER_ID のフォルダ）に保存し、
@@ -21,6 +22,13 @@ const STOCK_IMPORT_HEADERS = ["id", "receiptId", "itemName", "qty", "location", 
 const RECEIPT_ITEM_HEADERS = ["id", "receiptId", "itemName", "qty", "price", "matchedStock", "decision", "reason", "stockImportId", "createdAt", "updatedAt"];
 const COUPON_HEADERS = ["id", "receiptId", "fileId", "store", "title", "detail", "validFrom", "validUntil", "status", "notifiedOn", "createdAt", "repeat"];
 const COUPON_DATE_COLUMNS = ["validFrom", "validUntil", "notifiedOn"]; // yyyy-MM-dd の文字列で持つ列
+// 郵便物：役所・銀行などから届いた大事な通知。写真は「レシート」シートに kind=郵便物 で記録し（保存の仕方はレシートと同じ）、
+// 夜に Claude が読み取った内容を「郵便物」シートに書く（1枚の写真に通知が複数あれば複数行）。アプリは表示だけ
+const RECEIPT_KIND_MAIL = "郵便物";
+const RECEIPT_KINDS = ["レシート", "クーポン", RECEIPT_KIND_MAIL]; // 受け付ける kind（それ以外はレシートとして扱う）
+const SHEET_MAIL = "郵便物";
+const MAIL_HEADERS = ["id", "receiptId", "recipient", "sender", "title", "summary", "dueDate", "amount", "action", "reminderIds", "createdAt"];
+const MAIL_DATE_COLUMNS = ["dueDate"]; // yyyy-MM-dd の文字列で持つ列
 const RECEIPT_MAX_BYTES = 5 * 1024 * 1024; // 受け取る写真1枚の上限
 const RECEIPT_REREAD = "再読"; // レシートの status。アプリで「在庫の判断を読み直す」を押したもの（今夜 Claude が在庫の判断だけやり直す）
 const RECEIPT_UNREAD = ["", RECEIPT_REREAD]; // 今夜 Claude が読む status
@@ -172,7 +180,8 @@ function receiptImageBytes(b64) {
 }
 
 // ---- 写真の受け取り ----
-// data：{kind: "レシート" | "クーポン", image: JPEG の base64, receiptId（続きを撮るときだけ。その1件に写真を足す）}
+// data：{kind: "レシート" | "クーポン" | "郵便物", image: JPEG の base64, receiptId（続きを撮るときだけ。その1件に写真を足す）}
+// 郵便物の写真は、アプリで黒塗りを画素に焼き込んでから届く（塗る前の画像・塗った位置は届かない）
 // 戻り値：{id: レシートの id, count: この1件の写真の枚数}
 function uploadReceipt(ss, data) {
   const bytes = receiptImageBytes(data.image);
@@ -191,7 +200,8 @@ function uploadReceipt(ss, data) {
       receiptWrite(sheet, t.headers, found._row, { fileIds: ids.join(",") });
       return { id: found.id, count: ids.length };
     }
-    const kind = data.kind === "クーポン" ? "クーポン" : "レシート";
+    const kind = RECEIPT_KINDS.indexOf(data.kind) !== -1 ? data.kind : "レシート";
+    if (kind === RECEIPT_KIND_MAIL) ensureMailSheet(ss); // 今夜 Claude が書く「郵便物」シートを用意する
     const id = Utilities.getUuid();
     const fileId = saveReceiptFile(bytes, kind, id, 1, now);
     receiptAppend(sheet, { id: id, kind: kind, fileIds: fileId, uploadedAt: now });
@@ -199,6 +209,30 @@ function uploadReceipt(ss, data) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// 「郵便物」シート（Claude が読み取った郵便物の内容）。なければ見出しを付けて作る（郵便物の写真を初めて受け取ったとき）
+function ensureMailSheet(ss) {
+  return receiptSheet(ss, SHEET_MAIL, MAIL_HEADERS, MAIL_DATE_COLUMNS);
+}
+
+// 郵便物の行を画面に渡す形にする（dueDate は yyyy-MM-dd か空）
+function mailOut(o) {
+  return Object.assign(receiptOut(o), { dueDate: normDate(o.dueDate) });
+}
+
+// 「郵便物」シートの行を、レシートの id ごとにまとめる（シートの行の順）。ids を渡せばその id だけ
+function mailRowsByReceipt(ss, ids) {
+  const map = {};
+  receiptRead(ss.getSheetByName(SHEET_MAIL)).rows
+    .sort((a, b) => a._row - b._row)
+    .forEach(o => {
+      const id = String(o.receiptId ?? "");
+      if (ids && !ids.has(id)) return;
+      if (!map[id]) map[id] = [];
+      map[id].push(o);
+    });
+  return map;
 }
 
 // 写真をドライブに保存してファイル ID を返す（ファイル名：20261018-193005_レシート_1a2b3c4d_1.jpg）
@@ -228,9 +262,14 @@ function getReceiptSummary() {
     if (key) c[key]++;
   });
   receiptRead(ss.getSheetByName(SHEET_COUPON)).rows.forEach(o => { if (ids.has(String(o.receiptId))) count(String(o.receiptId)).coupons++; });
+  const mails = mailRowsByReceipt(ss, ids);
+  // 郵便物の行には mails（読み取った通知の差出人・件名。まだ読んでいなければ空）を付ける
+  const mailOf = o => String(o.kind ?? "") === RECEIPT_KIND_MAIL
+    ? { mails: (mails[String(o.id)] || []).map(m => ({ sender: String(m.sender ?? ""), title: String(m.title ?? "") })) }
+    : {};
   return {
     recent: recent
-      .map(o => Object.assign(receiptOut(o), { count: receiptFileIds(o.fileIds).length }, count(String(o.id))))
+      .map(o => Object.assign(receiptOut(o), { count: receiptFileIds(o.fileIds).length }, count(String(o.id)), mailOf(o)))
       .sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt))),
     unread: rows.filter(o => RECEIPT_UNREAD.indexOf(String(o.status ?? "")) !== -1).length,
   };
@@ -240,11 +279,18 @@ function getReceiptSummary() {
 // receipt：レシートの行（files に写真のファイル ID の配列）
 // items：レシート明細（品目ごとの判断）。stockImport に対応する在庫取込の行（あれば）
 // coupons：このレシートから作ったクーポン・候補
+// 郵便物は receipt と mails（「郵便物」シートの receiptId が同じ行すべて。シートの行の順）だけを返す
 function getReceiptDetail(p) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const found = receiptRead(ss.getSheetByName(SHEET_RECEIPT)).rows.find(o => String(o.id) === String(p.id));
   if (!found) throw new Error("撮影した記録が見つかりません。読み込み直してください。");
   const id = String(found.id);
+  if (String(found.kind ?? "") === RECEIPT_KIND_MAIL) {
+    return {
+      receipt: Object.assign(receiptOut(found), { files: receiptFileIds(found.fileIds) }),
+      mails: (mailRowsByReceipt(ss, new Set([id]))[id] || []).map(mailOut),
+    };
+  }
   const imports = {};
   receiptRead(ss.getSheetByName(SHEET_STOCK_IMPORT)).rows.forEach(o => { if (String(o.receiptId) === id) imports[String(o.id)] = o; });
   const items = receiptRead(ss.getSheetByName(SHEET_RECEIPT_ITEMS)).rows
