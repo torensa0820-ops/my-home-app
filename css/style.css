@@ -427,7 +427,8 @@ form.todo-add{display:flex;gap:8px;background:none;border:none;border-radius:0;p
 .todo-check:disabled{opacity:.7;}
 .todo-main{flex:1;min-width:0;cursor:pointer;}
 .todo-title{display:flex;align-items:baseline;gap:6px;font-size:15px;font-weight:600;line-height:1.4;}
-.todo-title > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.todo-title > span:first-child{min-width:0;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
+.todo-memo{font-size:12px;line-height:1.45;color:var(--muted);margin-top:3px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
 .todo-qty{flex-shrink:0;font-size:13px;color:var(--muted);}
 .todo-marks{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;}
 .todo-mark{border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;background:var(--surface-2);color:var(--muted);}
@@ -500,6 +501,7 @@ header{overflow:hidden;} /* 横にずれた題名で画面が横にスクロー�
 #tm-backdrop[data-sheet="cal"] .seg button.on{background:var(--cal-dim);color:var(--cal);}
 #tm-backdrop[data-sheet="cal"] label.check input{accent-color:var(--cal);}
 textarea{resize:vertical;line-height:1.5;}
+textarea.autogrow{resize:none;overflow-y:hidden;}
 /* 画面全体はスクロールさせず、月は週の並び、週は一覧だけをスクロールする */
 #cal-view .nav-page{display:flex;flex-direction:column;overflow:hidden;padding:12px 8px 0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
 .cal-head{display:flex;align-items:center;gap:6px;margin:0 8px 8px;flex-shrink:0;}
@@ -549,9 +551,9 @@ textarea{resize:vertical;line-height:1.5;}
 .cal-back{flex-shrink:0;color:var(--cal);font-size:14px;padding:4px 0;}
 .cal-wtitle{font-size:15px;}
 .cal-wscroll{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 4px calc(var(--tabbar-h) + 16px);}
-/* 行の高さは一定（--cal-wrow-h。js/calendar.js の CAL_W_ROW_H）。広げた行だけ中身の高さ */
-.cal-wrow{position:relative;display:flex;gap:6px;height:var(--cal-wrow-h);overflow:hidden;border-top:1px solid var(--border);-webkit-tap-highlight-color:transparent;}
-.cal-wrow.open{height:auto;background:color-mix(in srgb, var(--cal) 7%, transparent);}
+/* 行の高さは --cal-wrow-h（js/calendar.js の CAL_W_ROW_H）を最小にして、名前が折り返したり広げたりしたら中身に合わせて伸びる */
+.cal-wrow{position:relative;display:flex;gap:6px;min-height:var(--cal-wrow-h);overflow:hidden;border-top:1px solid var(--border);-webkit-tap-highlight-color:transparent;}
+.cal-wrow.open{background:color-mix(in srgb, var(--cal) 7%, transparent);}
 /* 日付の列：数字（今日は丸）と曜日を上に、祝日名をその下に。祝日名は省略しない（入らなければ js/calendar.js が文字を小さくする） */
 .cal-wdate{width:56px;flex-shrink:0;padding:6px 0 0 2px;}
 .cal-wnum{display:flex;align-items:baseline;gap:3px;}
@@ -562,14 +564,15 @@ textarea{resize:vertical;line-height:1.5;}
 .cal-wrow.today .cal-wnum b{background:var(--cal);color:var(--on-accent);}
 .cal-whn{margin-top:2px;padding-left:2px;font-size:9px;line-height:1.2;color:var(--danger);white-space:pre-line;overflow-wrap:anywhere;}
 .cal-whn.obs{color:var(--muted);}
-/* 予定とやることの並び（上下の余白・1件の高さ・間は CAL_W_ROW_H と合わせる） */
+/* 予定とやることの並び（上下の余白・1行の件の高さ・間は CAL_W_ROW_H と合わせる） */
 .cal-witems{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:6px 0;}
-.cal-wit{display:flex;align-items:center;gap:6px;height:21px;flex-shrink:0;min-width:0;font-size:13px;}
+/* 1件は1行なら21px。名前は省略せず折り返し、2行以上になったら色の線・時刻・完了の丸は1行目の高さに揃える */
+.cal-wit{display:flex;align-items:flex-start;gap:6px;min-height:21px;flex-shrink:0;min-width:0;font-size:13px;}
 .cal-wit.saving{opacity:.55;}
-.cal-wln{flex-shrink:0;width:3px;height:15px;border-radius:2px;}
-.cal-wtm{flex-shrink:0;width:38px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;}
-.cal-wtt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.cal-wpill{max-width:100%;padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;line-height:17px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.cal-wln{flex-shrink:0;width:3px;height:15px;margin-top:3px;border-radius:2px;}
+.cal-wtm{flex-shrink:0;width:38px;font-size:11px;line-height:21px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.cal-wtt{flex:1;min-width:0;padding:2px 0;line-height:17px;white-space:normal;overflow-wrap:anywhere;}
+.cal-wpill{max-width:100%;min-width:0;margin:1px 0;padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;line-height:17px;color:#fff;white-space:normal;overflow-wrap:anywhere;}
 .cal-wpill.dark{color:var(--on-accent);}
 .cal-wit.todo .cal-wtt{color:var(--chore);}
 .cal-wit.late .cal-wtt{color:var(--danger);}

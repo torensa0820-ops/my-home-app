@@ -344,11 +344,13 @@ function todoItemRow(i, list, done, stock){
     if(i.cycle) meta.push(i.cycle);
   }
   if(i.assignee) meta.push(personName(i.assignee));
-  if(i.memo) meta.push(i.memo);
+  // メモは期限・担当の下に別の行で、2行まで（改行は空白にして詰める。全文は編集シートで読む）
+  const memo = String(i.memo || '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
   const marks = stock && !done ? todoShopMarks(i, stock) : [];
   const main = h('div', {class:'todo-main', onclick:()=>openSheet('todo', tmTodoItemView, i, list)},
     h('div', {class:'todo-title'}, h('span', {}, i.title), i.qty ? h('span', {class:'todo-qty'}, todoQtyText(i.qty)) : ''),
     meta.length ? h('div', {class:'card-meta'}, meta.flatMap((m, n)=>n ? [' ・ ', m] : [m])) : '',
+    memo ? h('div', {class:'todo-memo'}, memo) : '',
     marks.length ? h('div', {class:'todo-marks'}, marks.map(([text, cls])=>h('span', {class:'todo-mark ' + cls}, text))) : '');
   return h('div', {class:'todo-row' + (done ? ' done' : '')}, check, main);
 }
@@ -486,9 +488,10 @@ function tmTodoAskStockView(i, list){
 // i：編集する行（追加なら null）、list：入れるリスト
 function tmTodoItemView(i, list){
   tmTitle.textContent = i ? '編集' : '追加';
-  const title = h('input', {type:'text', value:i ? i.title : todo.draft});
+  // 名前は1行の文字列（Enter で改行しない）。長いと折り返して欄が伸びる。メモは改行でき、12行を超えたら欄の中でスクロール
+  const title = autoGrow(h('textarea', {value:i ? i.title : todo.draft, enterKeyHint:'done'}), {minRows:1, singleLine:true});
   const qty = h('input', {type:'text', value:i ? (i.qty ?? '') : '', placeholder:'例：2 ／ 2袋'});
-  const memo = h('input', {type:'text', value:i ? (i.memo || '') : ''});
+  const memo = autoGrow(h('textarea', {value:i ? (i.memo || '') : ''}), {minRows:3, maxRows:12});
   // 移す先のリスト（カテゴリごとにまとめる。非表示のリストも、今入っているリストなら出す）
   const listOption = l=>h('option', {value:String(l.id)}, l.name);
   const movable = l=>l.active || String(l.id) === String(list.id);

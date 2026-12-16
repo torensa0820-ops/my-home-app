@@ -4,7 +4,7 @@
 // 月：タブバーの上までの高さに5週を同じ大きさのマスで並べる（6週ある月は、上下のスクロールで1週目か6週目を見る）。月は ‹ › と左右のスワイプで変える
 //   マスを短くタップでその週の週の一覧を開き、長押しでその日の予定の追加
 // 週：やることのリストと同じく右から重ねて開く（js/nav-stack.js。戻るボタンか、左端から右へのスワイプで月に戻る）
-//   1日1行で、前後の週と切れ目なく上下にスクロールする。行の高さは一定で、多い日は省略してタップで広げる。長押しでその日の予定の追加
+//   1日1行で、前後の週と切れ目なく上下にスクロールする。行の高さは3件分を最小に、名前の折り返しに合わせて伸びる。多い日は省略してタップで広げる。長押しでその日の予定の追加
 // 読み込みは表示中の月（週の一覧を開いていれば、見えている日の月も）の前後1か月のうち、まだ読んでいない月を取り、取った月は覚えておく
 // 保存は返事を待たずに画面へ先に出し、失敗したら戻す（シートは閉じずに入力を残す）
 
@@ -18,8 +18,8 @@ const CAL_RELOAD_MS = 60000; // タブを開いたとき、最後の読み込み
 const CAL_LONG_PRESS_MS = 500;
 // 月のマス目：一度に見せる週の数と、マスの日付の行・予定1行の高さ（css/style.css の .cal-dh・.cal-item と合わせる）
 const CAL_ROWS = 5, CAL_HEAD_H = 20, CAL_LINE_H = 15;
-// 週の一覧：1日の行に出す件数（多い日は1件減らして「ほか n件」）と、行の高さ
-// （css/style.css の .cal-witems と合わせる：上の線 1px＋上下の余白 6px×2＋1件 21px×3＋間 2px×2）
+// 週の一覧：1日の行に出す件数（多い日は1件減らして「ほか n件」）と、行の最小の高さ（名前が折り返せばそれより伸びる）
+// （css/style.css の .cal-witems と合わせる：上の線 1px＋上下の余白 6px×2＋1行の件 21px×3＋間 2px×2）
 const CAL_W_SHOW = 3, CAL_W_ROW_H = 80;
 const CAL_W_SPAN = 26;   // 週の一覧に並べる週の数（開いた週の前後それぞれ）。端に近づいたら、この数ずつ足す
 const CAL_W_EDGE = 1500; // 端からこの距離（px）まで来たら週を足す
@@ -529,6 +529,7 @@ function calWeekTap(row, k, e){
   if(open) calToggleRow(row, k, false);
 }
 // 行を広げる・たたむ（高さを動かす。たたむときは、縮み終わってから「ほか n件」にする）
+// 行の高さは名前の折り返しで日ごとに違うので、行き先の高さは、その中身にして測る
 function calToggleRow(row, k, open){
   const w = cal.wk;
   if(open) w.open.add(k); else w.open.delete(k);
@@ -542,8 +543,11 @@ function calToggleRow(row, k, open){
   clearTimeout(row._timer);
   if(!ms){ done(); return; }
   row.style.transition = 'none';
+  row.style.height = '';
+  if(!open) row._fill(false); // たたんだ中身で測って、縮むあいだは全部の中身に戻す
+  const to = row.offsetHeight;
+  if(!open) row._fill(true);
   row.style.height = from + 'px';
-  const to = open ? row.scrollHeight + row.offsetHeight - row.clientHeight : CAL_W_ROW_H;
   void row.offsetHeight; // 置いた高さを確定させてから動かす
   row.style.transition = `height ${ms}ms ${MOTION_EASE}`;
   row.style.height = to + 'px';

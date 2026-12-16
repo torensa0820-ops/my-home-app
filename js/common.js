@@ -185,6 +185,52 @@ function h(tag, props = {}, ...children){
 }
 // 見出し付きの入力欄（編集シートやフォームの1項目）
 function field(label, ...inputs){ return h('div', {class:'field'}, h('label', {}, label), inputs); }
+
+// textarea の高さを中身に合わせて伸び縮みさせる
+// minRows：最初の高さ（行数）。maxRows：これより伸ばさず、欄の中でスクロールさせる（省略で上限なし）
+// singleLine：Enter で改行させず、貼り付けた文の改行は空白1つにする（1行の文字列として保存する欄）
+// 画面に入って幅が決まったとき・幅が変わったとき（ResizeObserver）と、入力のたびに高さを合わせる
+function autoGrow(ta, {minRows = 1, maxRows = Infinity, singleLine = false} = {}){
+  ta.rows = minRows;
+  ta.classList.add('autogrow');
+  const fit = ()=>{
+    if(!ta.isConnected || !ta.clientWidth) return;
+    const cs = getComputedStyle(ta);
+    const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+    const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    // いったん縮めて測ると、まわりのスクロールが端に寄ることがあるので、測ったあとに戻す
+    const scrolled = [];
+    for(let p = ta.parentElement; p; p = p.parentElement) if(p.scrollTop) scrolled.push([p, p.scrollTop]);
+    ta.style.height = 'auto';
+    const content = ta.scrollHeight - pad;
+    const max = line * maxRows;
+    const inner = Math.min(Math.max(content, line * minRows), max);
+    ta.style.height = Math.ceil(inner + pad + border) + 'px';
+    ta.style.overflowY = content > max + 1 ? 'auto' : 'hidden';
+    scrolled.forEach(([p, top])=>{ p.scrollTop = top; });
+  };
+  if(singleLine){
+    ta.addEventListener('keydown', e=>{ if(e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) e.preventDefault(); });
+    ta.addEventListener('input', ()=>{
+      const v = ta.value;
+      if(!/[\r\n]/.test(v)) return;
+      const oneLine = s=>s.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ');
+      const pos = ta.selectionStart;
+      const head = oneLine(v.slice(0, pos));
+      ta.value = head + oneLine(v.slice(pos));
+      ta.setSelectionRange(head.length, head.length);
+    });
+  }
+  ta.addEventListener('input', fit);
+  let width = 0;
+  if(window.ResizeObserver){
+    new ResizeObserver(()=>{ if(ta.clientWidth && ta.clientWidth !== width){ width = ta.clientWidth; fit(); } }).observe(ta);
+  }
+  requestAnimationFrame(fit);
+  ta._fit = fit; // 値を JS から入れ替えたときに呼ぶ
+  return ta;
+}
 function errMsg(err){
   const m = err && err.message;
   return !m || m === 'Failed to fetch' || m === 'Load failed' ? '通信エラー' : m.replace(/^Error:\s*/, '');
