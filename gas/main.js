@@ -1,21 +1,15 @@
 // =========================================================
 // Webアプリの入口：画面（GitHub Pages）からのリクエストを振り分ける
 //   doPost … データの取得（type が get。action で種類を指定）と書き込み（type と action で種類を指定）
-//   doGet  … 合言葉を送らない古い画面からの取得（合言葉を必須にしたら断る）
+//   doGet  … データは返さない。合言葉を送らない古い画面に、再読み込みの案内だけを返す
 // 合言葉の確認は auth.js
 // 各処理は stock.js / receipt.js / tags.js / reminder.js / calendar.js にある
 // =========================================================
 
-// 合言葉を送らない古い画面のための入口。今の画面は取得も doPost に送る（合言葉を URL に残さないため）
-// 合言葉が必須のときは、ここからはデータを返さない（古い画面には、この文がエラーとして出る）
-function doGet(e) {
-  const p = e.parameter;
-  if (appKeySettings().required) return textOutput(APP_KEY_MESSAGES.missing);
-  const read = readAction(p.action);
-  if (!read) return textOutput("GAS is running.");
-  if (!READ_ERROR_AS_JSON.includes(p.action)) return jsonOutput(read(p));
-  try { return jsonOutput(read(p)); }
-  catch (err) { return jsonOutput({ status: "error", message: err.toString() }); }
+// 今の画面は取得も doPost に送る（合言葉を URL に残さないため）
+// 端末に残っていた古い画面が開かれたときは、この文がエラーとして出る
+function doGet() {
+  return textOutput(APP_KEY_MESSAGES.missing);
 }
 
 // 取得の種類（action）と処理
@@ -55,13 +49,12 @@ function readFromPost(data) {
 function doPost(e) {
   try {
     const data = JSON.parse(e.postData.contents);
-    const settings = appKeySettings();
-    const problem = appKeyProblem(data.key, settings);
+    const problem = appKeyProblem(data.key);
     if (problem) return jsonOutput(appKeyError(problem));
     delete data.key; // この先の処理に合言葉を渡さない
     if (data.type === "get") return jsonOutput(readFromPost(data));
-    // 合言葉の入力欄からの確認。ここまで来れば合っている（keySet が false なら、GAS に合言葉がまだない）
-    if (data.type === "checkKey") return jsonOutput({ status: "success", keySet: !!settings.key });
+    // 合言葉の入力欄からの確認。ここまで来れば合っている（keySet は画面が見る）
+    if (data.type === "checkKey") return jsonOutput({ status: "success", keySet: true });
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
     if (data.type === "stock") {

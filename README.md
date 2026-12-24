@@ -170,7 +170,7 @@ gas/                  GAS のコード（clasp push でこのフォルダの中�
   .clasp.json         GAS プロジェクトの scriptId
   appsscript.json     GAS の設定（タイムゾーン Asia/Tokyo、Web アプリの公開設定、Advanced Calendar service）
   main.js             doGet / doPost（リクエストの振り分け）と共通の関数
-  auth.js             合言葉の確認（スクリプトプロパティ APP_KEY・APP_KEY_REQUIRED）
+  auth.js             合言葉の確認（スクリプトプロパティ APP_KEY）
   stock.js            在庫
   tags.js             タグの一括操作
   reminder.js         やること（リストと品目の操作、在庫とのつながり、セットアップ）
@@ -466,11 +466,11 @@ Claude がレシートの**全品目**を書き、在庫についての判断と
 Web アプリの URL は公開されているので、本文の `key` に入れた合言葉を GAS（`gas/auth.js`）が最初に確かめ、違えばシートに触らずに断る。
 
 - 合言葉はスクリプトプロパティ `APP_KEY` にだけ置く（20文字以上のランダムな文字列。GAS では相手ごとに試す回数を制限できないため）。このリポジトリには書かない
-- スクリプトプロパティ `APP_KEY_REQUIRED` が `on` なら必須。空か `off` の間は、合言葉のないリクエストも通す（切り替えのときだけ使う）。その間も、付いてきた合言葉が違えば断る
+- 合言葉は常に必須。`APP_KEY` が空なら、すべてのリクエストを断る
 - 画面では、ヘッダーの鍵のボタンから端末ごとに1回だけ入れる（合っているかを `checkKey` で確かめてから localStorage に保存する）。未設定・入れ直しが必要なときはボタンに赤い点が付く。断られたときは入力欄がひとりでに開く。Safari とホーム画面のアプリは保存場所が別なので、使うほうで入れる
-- 断ったときの返り値は `{ "status": "error", "auth": "missing" / "wrong" / "unset", "message": "..." }`（付いていない・違う・必須なのに GAS に合言葉がない）
+- 断ったときの返り値は `{ "status": "error", "auth": "missing" / "wrong" / "unset", "message": "..." }`（付いていない・違う・GAS に合言葉がない）
 - 合言葉を変えるときは `APP_KEY` を書き換え、各端末で入れ直す（デプロイは不要）。今の設定は `debugAppKey` でログに出せる（合言葉そのものは出さない）
-- GET（`doGet`）は合言葉を送らない古い画面のために残している。必須のときはデータを返さず、合言葉が必要だという文だけを返す
+- GET（`doGet`）はデータを返さない。合言葉を送らない古い画面が開かれたときのために、合言葉が必要だという文だけを返す
 - Web アプリの古いデプロイは、古いコードのまま動き続けて合言葉を確かめない。使わないデプロイは残さない（`clasp deployments` で確かめる）
 
 ### 取得（POST。`type` は `get`、種類は `action`）
@@ -490,7 +490,7 @@ Web アプリの URL は公開されているので、本文の `key` に入れ�
 
 | type | action | 内容 |
 | --- | --- | --- |
-| `checkKey` | なし | 合言葉が合っているかだけを確かめる（書き込みはしない）。返り値の `keySet` は、GAS に合言葉が設定されているか |
+| `checkKey` | なし | 合言葉が合っているかだけを確かめる（書き込みはしない）。合っていれば `keySet` に `true` を返す |
 | `stock` | なし | 登録（`target` に商品名、`value` に個数、`expirationDate`・`size` は任意）。同じ商品名・同じ賞味期限・同じ容量のロットがあれば個数を足し、なければロットを追加。`size` を送らなければ空（普段の量）として扱う |
 | `stock` | `bump` | ロットの個数を増減（`id`・`value`）。増やしたときは商品の `buyFlag` を空にする |
 | `stock` | `setBuyFlag` | 買い物リストに入れる・外す（`target` に商品名、`value` に `true` / `false`）。商品の全ロットの `buyFlag` と `lastUpdated` を更新する |
@@ -540,7 +540,7 @@ Web アプリの URL は公開されているので、本文の `key` に入れ�
      - `DISCORD_WEBHOOK_URL_WEATHER`：天気の通知（朝の天気・電車の運行情報の変化・夜の明日の注意）
      - `DISCORD_WEBHOOK_URL_REMINDER`：やることの通知（期限・毎朝のまとめ・土曜の買い物）
      - `DISCORD_WEBHOOK_URL_CARD`：カードの予算の通知
-   - `APP_KEY`（合言葉）と `APP_KEY_REQUIRED`（`on`）を追加する（上の「合言葉」）
+   - `APP_KEY`（合言葉）を追加する（上の「合言葉」）
    - やることの期限の通知で担当の人だけにメンションするため、Discord のユーザー ID を追加する（Discord の設定で「開発者モード」をオンにし、ユーザーを右クリック →「ユーザーIDをコピー」）。未設定の担当は `@everyone` になる
      - `DISCORD_USER_ID_SELF`：本人
      - `DISCORD_USER_ID_PARTNER`：彼女
