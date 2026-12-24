@@ -21,6 +21,9 @@
         <button type="button" id="camera-btn" class="icon-btn" aria-label="カメラ読み込み">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
         </button>
+        <button type="button" id="key-btn" class="icon-btn" aria-label="合言葉">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="m11.3 12.2 8.2-8.2M16 7.5l3 3"/></svg>
+        </button>
         <button type="button" id="reload-btn" class="icon-btn" aria-label="最新版を読み込む">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
         </button>
@@ -123,6 +126,19 @@
     <div class="tm-foot" id="tm-foot"></div>
   </div>
 </div>
+<div id="key-backdrop">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="key-title">
+    <div class="key-head"><h2 id="key-title">合言葉</h2><span id="key-status"></span></div>
+    <p>この端末で最初の1回だけ入れます。次からは自動で送ります。</p>
+    <form id="key-form">
+      <input type="password" id="key-input" aria-label="合言葉" aria-describedby="key-error" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <label class="key-show"><input type="checkbox" id="key-show">文字を表示する</label>
+      <p id="key-error" role="alert"></p>
+      <button type="submit" class="submit-btn" id="key-submit">設定する</button>
+      <button type="button" class="cancel-btn" id="key-close">閉じる</button>
+    </form>
+  </div>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="gas/chore-rule.js"></script>
@@ -130,6 +146,7 @@
 <script src="js/common.js"></script>
 <script src="js/motion.js"></script>
 <script src="js/panels.js"></script>
+<script src="js/app-key.js"></script>
 <script src="js/category-swipe.js"></script>
 <script src="js/tags.js"></script>
 <script src="js/stock.js"></script>

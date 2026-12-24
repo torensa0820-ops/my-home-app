@@ -346,6 +346,7 @@ getFromGas('action=getAll')
     loadCalLabels(all.calendarLabels || []); // 予定は続けて今月の前後を読み始める
   })
   .catch(err=>{
+    appKeyNeedsLoad = !!appKeyProblem;
     document.getElementById('stock-list').replaceChildren(loadErrorView(err, ()=>{ reloadList('stock-list', loadStock); loadStockImports(); }));
     document.getElementById('coupons').replaceChildren(loadErrorView(err, ()=>reloadList('coupons', loadCoupons)));
     todoShowLoadError(err);

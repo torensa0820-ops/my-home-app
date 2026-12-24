@@ -1,43 +1,67 @@
 // =========================================================
 // Webアプリの入口：画面（GitHub Pages）からのリクエストを振り分ける
-//   doGet  … データの取得（action で種類を指定）
-//   doPost … データの書き込み（type と action で種類を指定）
+//   doPost … データの取得（type が get。action で種類を指定）と書き込み（type と action で種類を指定）
+//   doGet  … 合言葉を送らない古い画面からの取得（合言葉を必須にしたら断る）
+// 合言葉の確認は auth.js
 // 各処理は stock.js / receipt.js / tags.js / reminder.js / calendar.js にある
 // =========================================================
 
+// 合言葉を送らない古い画面のための入口。今の画面は取得も doPost に送る（合言葉を URL に残さないため）
+// 合言葉が必須のときは、ここからはデータを返さない（古い画面には、この文がエラーとして出る）
 function doGet(e) {
   const p = e.parameter;
-  // 起動時に必要なデータをまとめて返す（リクエストの数を減らし、GAS が同時に動く数を抑える）
-  if (p.action === "getAll") {
-    return jsonOutput({
-      stock: getStockRows(),
-      reminders: getReminders(),
-      stockImports: getStockImports(),
-      coupons: getCoupons(),
-      calendarLabels: getCalendarLabels(),
-    });
-  }
-  // 予定（共有カレンダー）：from〜to の予定と祝日
-  if (p.action === "getCalendar") {
-    try { return jsonOutput(getCalendar(p)); }
-    catch (err) { return jsonOutput({ status: "error", message: err.toString() }); }
-  }
-  if (p.action === "getStock") return jsonOutput(getStockRows());
-  if (p.action === "getReminders") return jsonOutput(getReminders());
-  if (p.action === "getReceipts") return jsonOutput(getReceiptSummary());
-  if (p.action === "getReceiptDetail") {
-    try { return jsonOutput(getReceiptDetail(p)); }
-    catch (err) { return jsonOutput({ status: "error", message: err.toString() }); }
-  }
-  if (p.action === "getStockImports") return jsonOutput(getStockImports());
-  if (p.action === "getCoupons") return jsonOutput(getCoupons());
-  return ContentService.createTextOutput("GAS is running.").setMimeType(ContentService.MimeType.TEXT);
+  if (appKeySettings().required) return textOutput(APP_KEY_MESSAGES.missing);
+  const read = readAction(p.action);
+  if (!read) return textOutput("GAS is running.");
+  if (!READ_ERROR_AS_JSON.includes(p.action)) return jsonOutput(read(p));
+  try { return jsonOutput(read(p)); }
+  catch (err) { return jsonOutput({ status: "error", message: err.toString() }); }
 }
 
-// 画面からの書き込みを受け取るメイン処理
+// 取得の種類（action）と処理
+const READ_ACTIONS = {
+  // 起動時に必要なデータをまとめて返す（リクエストの数を減らし、GAS が同時に動く数を抑える）
+  getAll: () => ({
+    stock: getStockRows(),
+    reminders: getReminders(),
+    stockImports: getStockImports(),
+    coupons: getCoupons(),
+    calendarLabels: getCalendarLabels(),
+  }),
+  getCalendar: p => getCalendar(p), // 予定（共有カレンダー）：from〜to の予定と祝日
+  getStock: () => getStockRows(),
+  getReminders: () => getReminders(),
+  getReceipts: () => getReceiptSummary(),
+  getReceiptDetail: p => getReceiptDetail(p),
+  getStockImports: () => getStockImports(),
+  getCoupons: () => getCoupons(),
+};
+// 失敗の理由をそのまま画面に出す取得。ほかの取得の失敗は、画面が再試行する
+const READ_ERROR_AS_JSON = ["getCalendar", "getReceiptDetail"];
+
+function readAction(action) {
+  return Object.keys(READ_ACTIONS).includes(action) ? READ_ACTIONS[action] : null;
+}
+
+// doPost で受けた取得（type が get）。retry が true の失敗は、画面が再試行する
+function readFromPost(data) {
+  const read = readAction(data.action);
+  if (!read) return { status: "error", message: "action が不正です: " + data.action };
+  try { return read(data); }
+  catch (err) { return { status: "error", message: err.toString(), retry: !READ_ERROR_AS_JSON.includes(data.action) }; }
+}
+
+// 画面からのリクエストを受け取るメイン処理。最初に合言葉（data.key）を確かめる
 function doPost(e) {
   try {
     const data = JSON.parse(e.postData.contents);
+    const settings = appKeySettings();
+    const problem = appKeyProblem(data.key, settings);
+    if (problem) return jsonOutput(appKeyError(problem));
+    delete data.key; // この先の処理に合言葉を渡さない
+    if (data.type === "get") return jsonOutput(readFromPost(data));
+    // 合言葉の入力欄からの確認。ここまで来れば合っている（keySet が false なら、GAS に合言葉がまだない）
+    if (data.type === "checkKey") return jsonOutput({ status: "success", keySet: !!settings.key });
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
     if (data.type === "stock") {
@@ -71,6 +95,10 @@ function doPost(e) {
   } catch (err) {
     return jsonOutput({ status: "error", message: err.toString() });
   }
+}
+
+function textOutput(text) {
+  return ContentService.createTextOutput(text).setMimeType(ContentService.MimeType.TEXT);
 }
 
 function jsonOutput(obj) {

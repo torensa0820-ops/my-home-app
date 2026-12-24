@@ -88,25 +88,45 @@ async function fetchJson(url, options, timeoutMs){
     throw new Error(`GASのエラー（${res.status}）${detail ? '：' + detail : ''}`);
   }
 }
+// 合言葉（この端末にだけ保存する。GAS のスクリプトプロパティの値と同じもの）。入力欄は js/app-key.js
+const APP_KEY_STORAGE = 'kurashilog.appKey';
+let appKey = (()=>{ try { return localStorage.getItem(APP_KEY_STORAGE) || ''; } catch(_){ return ''; } })();
+
+// GAS に合言葉を付けて送る。合言葉は URL に残らないよう、取得のときも本文に入れる
+// 合言葉で断られたら入力欄を出す（返り値の message は、一覧やトーストに出す文に差し替える）
+async function sendToGas(payload, timeoutMs, key = appKey){
+  const res = await fetchJson(GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(key ? {...payload, key} : payload)
+  }, timeoutMs);
+  if(res && res.auth){
+    res.message = APP_KEY_TEXT[res.auth] || res.message;
+    // 確認中の合言葉（checkKey）と、送っている間に入れ直した古い合言葉の失敗では、入力欄を出さない
+    if(payload.type !== 'checkKey' && key === appKey) appKeyRejected(res.auth);
+  }
+  return res;
+}
 // GASからデータを取得する。失敗したら少し待って再試行する（取得は何度送っても結果が変わらないので安全）
+// query は「action=getCalendar&from=…」の形。合言葉で断られたときは再試行しない
 async function getFromGas(query){
+  const payload = {...Object.fromEntries(new URLSearchParams(query)), type:'get'};
   for(let attempt = 0; ; attempt++){
+    let res;
     try {
-      return await fetchJson(`${GAS_URL}?${query}&t=${Date.now()}`, {}, GET_TIMEOUT_MS);
+      res = await sendToGas(payload, GET_TIMEOUT_MS);
+      if(res && res.retry) throw new Error(res.message);
     } catch(err) {
       if(attempt >= GET_RETRIES) throw err;
       await new Promise(r=>setTimeout(r, 1500 * (attempt + 1)));
+      continue;
     }
+    if(res && res.auth) throw new Error(res.message);
+    return res;
   }
 }
 // GASに書き込む。時間切れでも GAS 側では処理が済んでいることがあるため、二重に書き込まないよう再試行はしない
-function postToGas(payload){
-  return fetchJson(GAS_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload)
-  }, POST_TIMEOUT_MS);
-}
+function postToGas(payload){ return sendToGas(payload, POST_TIMEOUT_MS); }
 // 一覧を「読み込み中…」にしてから読み込み直す（「もう一度読み込む」ボタン用）
 function reloadList(listId, load){
   document.getElementById(listId).replaceChildren(h('p', {class:'empty-msg'}, '読み込み中…'));

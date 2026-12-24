@@ -114,7 +114,7 @@ label.check input{width:18px;height:18px;accent-color:var(--chore);}
 form{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;}
 .field{margin-bottom:12px;}
 .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;}
-input[type=text],input[type=number],input[type=date],input[type=time],select,textarea{width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 12px;font-size:16px;appearance:none;}
+input[type=text],input[type=password],input[type=number],input[type=date],input[type=time],select,textarea{width:100%;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 12px;font-size:16px;appearance:none;}
 select{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;}
 .hybrid-input{margin-top:8px;display:none;}
 .form-note{margin:6px 0 0;font-size:12px;color:var(--muted);line-height:1.6;}
@@ -270,12 +270,12 @@ body[data-compose="form"] #stock-panel .card-info{cursor:copy;}
 .delete-btn:active{background:var(--danger-dim);}
 
 /* シートは下から出し、後ろの暗幕は薄く出す。閉じるときは動き終わってから見えなくする（visibility を遅らせて切り替える） */
-#sheet-backdrop,#tm-backdrop{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;z-index:10;visibility:hidden;transition:visibility 0s linear var(--motion-ms);}
-#sheet-backdrop::before,#tm-backdrop::before{content:"";position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;transition:opacity var(--motion-ms) var(--motion-ease);}
-#sheet-backdrop > .sheet,#tm-backdrop > .sheet{transform:translateY(100%);transition:transform var(--motion-ms) var(--motion-ease);}
-#sheet-backdrop.show,#tm-backdrop.show{visibility:visible;transition-delay:0s;}
-#sheet-backdrop.show::before,#tm-backdrop.show::before{opacity:1;}
-#sheet-backdrop.show > .sheet,#tm-backdrop.show > .sheet{transform:none;}
+#sheet-backdrop,#tm-backdrop,#key-backdrop{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;z-index:10;visibility:hidden;transition:visibility 0s linear var(--motion-ms);}
+#sheet-backdrop::before,#tm-backdrop::before,#key-backdrop::before{content:"";position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;transition:opacity var(--motion-ms) var(--motion-ease);}
+#sheet-backdrop > .sheet,#tm-backdrop > .sheet,#key-backdrop > .sheet{transform:translateY(100%);transition:transform var(--motion-ms) var(--motion-ease);}
+#sheet-backdrop.show,#tm-backdrop.show,#key-backdrop.show{visibility:visible;transition-delay:0s;}
+#sheet-backdrop.show::before,#tm-backdrop.show::before,#key-backdrop.show::before{opacity:1;}
+#sheet-backdrop.show > .sheet,#tm-backdrop.show > .sheet,#key-backdrop.show > .sheet{transform:none;}
 .sheet{position:relative;width:100%;max-width:520px;background:var(--surface);border-top:1px solid var(--border);border-radius:18px 18px 0 0;padding:20px 20px calc(20px + var(--safe-bottom));}
 .sheet h2{margin:0 0 6px;font-size:17px;}
 .sheet .sheet-name{font-size:15px;font-weight:700;color:var(--danger);word-break:break-all;}
@@ -589,3 +589,18 @@ textarea.autogrow{resize:none;overflow-y:hidden;}
 #tm-backdrop .chip.cal-label-chip.on{background:var(--cal-dim);color:var(--text);box-shadow:0 0 0 2px var(--swatch);}
 label.check.cal-switch{margin:0 0 12px !important;}
 label.check.cal-switch input{width:auto;height:auto;} /* 前面の中身で後ろの中身を隠す */
+
+/* 合言葉の入力欄（編集用のシートの上に重ねる）と、ヘッダーの鍵のボタン */
+#key-backdrop{z-index:12;}
+.key-head{display:flex;align-items:center;justify-content:space-between;}
+.key-head h2{margin:0;}
+#key-status{font-size:13px;font-weight:700;color:var(--danger);}
+#key-status.ok{color:var(--stock);}
+#key-form{margin-top:14px;padding:0;background:none;border:none;border-radius:0;}
+.key-show{display:flex;align-items:center;gap:8px;margin:12px 0 0;font-size:13px;color:var(--muted);}
+.key-show input{width:18px;height:18px;margin:0;accent-color:var(--stock);}
+#key-error{margin:10px 0;min-height:1.6em;color:var(--danger);}
+#key-form .submit-btn{background:var(--stock);}
+#key-form .submit-btn:disabled{opacity:.6;}
+#key-btn{position:relative;}
+#key-btn.alert::after{content:"";position:absolute;top:0;right:0;width:9px;height:9px;border-radius:50%;background:var(--danger);}
