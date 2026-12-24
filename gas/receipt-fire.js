@@ -119,6 +119,32 @@ function receiptFireResult(code, retryAfter, now) {
   return { restore: true, retryAt: now + wait, notify: code !== 429 && code !== 503 };
 }
 
+// ログに出す文から、URL・トークンを伏せる。値そのもののほか、一部だけ・別の値でもそれらしい文字は伏せる
+function receiptFireMask(text, secrets) {
+  let s = String(text ?? "");
+  secrets.map(x => String(x || "").trim()).filter(Boolean).forEach(x => { s = s.split(x).join("（伏せました）"); });
+  return s
+    .replace(/https?:[^\s"'<>]+/gi, "（URL）")
+    .replace(/sk-ant-[^\s"'<>]*/gi, "（トークン）")
+    .replace(/trig_[A-Za-z0-9_-]*/g, "（ID）")
+    .replace(/\s+/g, " ");
+}
+
+// 返事のうち、ログに出す部分。JSON なら error.type と error.message（300字まで）だけ。
+// JSON でなければ Content-Type と、bodyLength が 0 でなければ本文の先頭（伏せてから切る）
+function receiptFireReplyText(body, contentType, secrets, bodyLength) {
+  let json = null;
+  try { json = JSON.parse(body); } catch (e) { /* JSON ではない */ }
+  if (json && typeof json === "object") {
+    const error = json.error;
+    if (!error) return "error なし";
+    const type = receiptFireMask(error.type, secrets).slice(0, 100) || "なし";
+    return `error.type：${type}、error.message：${receiptFireMask(error.message, secrets).slice(0, 300) || "なし"}`;
+  }
+  const head = bodyLength ? `、本文の先頭：${receiptFireMask(body, secrets).slice(0, bodyLength) || "（空）"}` : "";
+  return `JSON ではない返事。Content-Type：${receiptFireMask(contentType, secrets).slice(0, 100) || "なし"}${head}`;
+}
+
 // ---- きっかけ ----
 
 // 写真を保存した・読み直しを頼んだことを残す（uploadReceipt・rereadReceipt のロックの中で呼ぶ）
@@ -224,23 +250,40 @@ function receiptFireRestore(sheet, t, items) {
   SpreadsheetApp.flush();
 }
 
+// 起動用 URL に POST する（番号が 200 でなくてもエラーにしない）
+function receiptFirePost(url, token, payload) {
+  return UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: "Bearer " + token,
+      "anthropic-version": "2023-06-01",
+      "anthropic-beta": "experimental-cc-routine-2026-04-01",
+    },
+    payload: payload,
+    muteHttpExceptions: true,
+  });
+}
+
+// 返事の内容をログに出す文にする。読めなくても、呼び出し元の処理（status を戻すなど）は止めない
+function receiptFireDescribe(res, secrets, bodyLength) {
+  try {
+    const headers = res.getHeaders();
+    return receiptFireReplyText(res.getContentText(), headers["Content-Type"] || headers["content-type"], secrets, bodyLength);
+  } catch (e) {
+    return "返事の内容を読めませんでした";
+  }
+}
+
 // 起動用 URL を呼び、返事に合わせて処理する（ロックの外で呼ぶ）
 function receiptFireSend(props, job) {
   let code = 0;
   let retryAfter = "";
+  let detail = "";
   try {
-    const res = UrlFetchApp.fetch(job.url, {
-      method: "post",
-      contentType: "application/json",
-      headers: {
-        Authorization: "Bearer " + job.token,
-        "anthropic-version": "2023-06-01",
-        "anthropic-beta": "experimental-cc-routine-2026-04-01",
-      },
-      payload: receiptFireBody(job.batch, job.items),
-      muteHttpExceptions: true,
-    });
+    const res = receiptFirePost(job.url, job.token, receiptFireBody(job.batch, job.items));
     code = res.getResponseCode();
+    if (code !== 200) detail = "。" + receiptFireDescribe(res, [job.url, job.token], 0);
     const headers = res.getHeaders();
     retryAfter = headers["Retry-After"] || headers["retry-after"] || "";
   } catch (e) {
@@ -249,7 +292,7 @@ function receiptFireSend(props, job) {
   }
   const now = Date.now();
   const result = receiptFireResult(code, retryAfter, now);
-  if (code) Logger.log(`即時の読み取り ${job.items.length}件：HTTP ${code}`);
+  if (code) Logger.log(`即時の読み取り ${job.items.length}件：HTTP ${code}${detail}`);
   if (!result.restore) return;
 
   props.setProperty("RECEIPT_FIRE_RETRY_AT", String(result.retryAt));
@@ -316,4 +359,35 @@ function debugReceiptFirePreview() {
   }
   const reason = p.hasState ? "前の1回分が残っている" : receiptFireBlock(p, now) || (pick.total ? "" : "対象がない");
   Logger.log(reason ? `起動しない理由：${reason}` : "次の回で起動します。");
+}
+
+// 【確認用・手動で実行】起動用 URL に、対象が空の1回分を送り、返事をログに出す（URL・トークンの値は出さない）
+// 起動できてもタスクは何も書かずに終わる。200 のときだけ RETRY_AT を消し、シートとほかのプロパティは変えない
+function debugReceiptFireConnection() {
+  const props = PropertiesService.getScriptProperties();
+  const url = String(props.getProperty("RECEIPT_FIRE_URL") || "").trim();
+  const token = String(props.getProperty("RECEIPT_FIRE_TOKEN") || "").trim();
+  if (!url || !token) {
+    Logger.log(`設定がないので送りませんでした。RECEIPT_FIRE_URL ${url ? "あり" : "なし"}・RECEIPT_FIRE_TOKEN ${token ? "あり" : "なし"}`);
+    return;
+  }
+  const yes = ok => ok ? "はい" : "いいえ";
+  // 前後の空白は送る前に取り除いているので、途中だけを見る
+  Logger.log(`URL が決まった形（https://api.anthropic.com/v1/claude_code/routines/trig_ で始まり /fire で終わる）：${yes(url.startsWith("https://api.anthropic.com/v1/claude_code/routines/trig_") && url.endsWith("/fire"))}`);
+  Logger.log(`トークンが sk-ant-oat01- で始まる：${yes(token.startsWith("sk-ant-oat01-"))}`);
+  Logger.log(`途中に空白や改行がない：URL ${yes(!/\s/.test(url))}・トークン ${yes(!/\s/.test(token))}`);
+
+  let res;
+  try {
+    res = receiptFirePost(url, token, receiptFireBody("test", []));
+  } catch (e) {
+    // エラーの文には URL が入ることがあるので、ログに出さない
+    Logger.log("起動用 URL との通信に失敗しました（返事がありません）。URL の形を確かめてください。");
+    return;
+  }
+  const code = res.getResponseCode();
+  Logger.log(`HTTP ${code}。${receiptFireDescribe(res, [url, token], 200)}`);
+  if (code !== 200) return;
+  props.deleteProperty("RECEIPT_FIRE_RETRY_AT");
+  Logger.log("起動できました。RECEIPT_FIRE_RETRY_AT を消しました。");
 }

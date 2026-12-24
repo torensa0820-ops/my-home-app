@@ -548,7 +548,7 @@ Claude がレシートの**全品目**を書き、在庫についての判断と
 
 天気の通知は `debugWeatherPreview`（ログに出すだけ。カードの下の行に、1時間ごとの予報をどこから読めたかが出る）・`debugWeatherMorningNow`（いま送る）で確かめられる。セールチェックの通知（ペイロードの JSON）は `debugSaleCheckPreview`、クーポンの通知文は `debugCouponNotifyPreview`、やることの期限の通知文（担当ごと。朝のまとめは時刻・送った日に関係なく今の内容で作る）は `debugReminderNotifyPreview`、土曜の買い物の通知（ペイロードの JSON。曜日・時刻に関係なく今の内容で作る）は `debugShoppingNotifyPreview` でログに出せる（送信もシートへの書き込みもしない）。
 
-写真の即時読み取り（`gas/receipt-fire.js`）は次のように動く。今の設定・対象・起動しない理由は `debugReceiptFirePreview` でログに出せる（書き込みも送信もしない）。
+写真の即時読み取り（`gas/receipt-fire.js`）は次のように動く。今の設定・対象・起動しない理由は `debugReceiptFirePreview` でログに出せる（書き込みも送信もしない）。起動に失敗するときは `debugReceiptFireConnection` を手動で実行すると、対象が空の1回分を送り、HTTP の番号とエラーの内容をログに出す（URL とトークンの値は出さない。200 なら起動を待つ時刻 `RECEIPT_FIRE_RETRY_AT` を消す）。
 
 - 写真を保存したとき・読み直しを頼んだときに時刻を残し、`receiptFireTick`（5分ごと）が最後の撮影から2分以上たっていれば、未読（撮ってから3日以内）と `再読` の行を古い順に最大5件 `読取中` にして、Claude のタスクを起動する。同時に動かすのは1回分だけで、残りは前の分が終わってから読む
 - 起動は1日10回まで（`RECEIPT_FIRE_DAILY_MAX`。失敗した回も数える）。夜の読み取りと重ならないよう、2:40〜3:30 は起動しない
