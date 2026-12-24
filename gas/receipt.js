@@ -1,12 +1,13 @@
 // =========================================================
-// レシート・クーポン・郵便物の写真：画面で撮った写真をドライブに保存し、夜に Claude が読み取った結果を確認する
+// レシート・クーポン・郵便物の写真：画面で撮った写真をドライブに保存し、Claude が読み取った結果を確認する
 // 郵便物（役所・銀行などの大事な通知）は、読み取った内容を Claude が「郵便物」シートに書き、画面は表示だけ
 //
 // 流れ
 //   1. 画面で撮った写真を uploadReceipt でドライブ（スクリプトプロパティ RECEIPT_FOLDER_ID のフォルダ）に保存し、
 //      「レシート」シートに1行追加する（長いレシートは「続きを撮る」で同じ行に写真を足す）
-//   2. 毎晩 2:51 に Claude のスケジュールタスク（アプリの外）が status が空の行の写真を読み、
-//      「レシート」「在庫取込」「クーポン」シートに書き込む
+//   2. 撮った数分後に receipt-fire.js が Claude のタスク（アプリの外）を起動し、タスクが写真を読んで
+//      「レシート」「在庫取込」「クーポン」シートに書き込む。読んでいる間の status は「読取中」
+//      毎晩 2:51 にも同じタスクが動き、そのとき status が空か「再読」の行を読む（起動の設定がないとき・失敗したときの予備）
 //   3. 画面で在庫取込の確認待ち（追加・追加しない）と自動追加の取り消し、クーポンの使った・不要を処理する
 //   4. 毎朝 7:00 に notifyCouponsAndPending がクーポンの期限と確認待ちの件数を Discord に通知する
 // 列は見出し名で探す。シートや列がなければ1行目の見出しを作る（ensureReceiptSheets）
@@ -23,15 +24,17 @@ const RECEIPT_ITEM_HEADERS = ["id", "receiptId", "itemName", "qty", "price", "ma
 const COUPON_HEADERS = ["id", "receiptId", "fileId", "store", "title", "detail", "validFrom", "validUntil", "status", "notifiedOn", "createdAt", "repeat"];
 const COUPON_DATE_COLUMNS = ["validFrom", "validUntil", "notifiedOn"]; // yyyy-MM-dd の文字列で持つ列
 // 郵便物：役所・銀行などから届いた大事な通知。写真は「レシート」シートに kind=郵便物 で記録し（保存の仕方はレシートと同じ）、
-// 夜に Claude が読み取った内容を「郵便物」シートに書く（1枚の写真に通知が複数あれば複数行）。アプリは表示だけ
+// Claude が読み取った内容を「郵便物」シートに書く（1枚の写真に通知が複数あれば複数行）。アプリは表示だけ
 const RECEIPT_KIND_MAIL = "郵便物";
 const RECEIPT_KINDS = ["レシート", "クーポン", RECEIPT_KIND_MAIL]; // 受け付ける kind（それ以外はレシートとして扱う）
 const SHEET_MAIL = "郵便物";
 const MAIL_HEADERS = ["id", "receiptId", "recipient", "sender", "title", "summary", "dueDate", "amount", "action", "reminderIds", "createdAt"];
 const MAIL_DATE_COLUMNS = ["dueDate"]; // yyyy-MM-dd の文字列で持つ列
 const RECEIPT_MAX_BYTES = 5 * 1024 * 1024; // 受け取る写真1枚の上限
-const RECEIPT_REREAD = "再読"; // レシートの status。アプリで「在庫の判断を読み直す」を押したもの（今夜 Claude が在庫の判断だけやり直す）
-const RECEIPT_UNREAD = ["", RECEIPT_REREAD]; // 今夜 Claude が読む status
+const RECEIPT_REREAD = "再読"; // レシートの status。アプリで「在庫の判断を読み直す」を押したもの（次の読み取りで Claude が在庫の判断だけやり直す）
+const RECEIPT_READING = "読取中"; // レシートの status。Claude のタスクを起動して、読み終わるのを待っているもの（receipt-fire.js が書く）
+const RECEIPT_READING_ERROR = "いま読み取っています。終わってから操作してください。";
+const RECEIPT_UNREAD = ["", RECEIPT_REREAD]; // これから Claude が読む status（「読取中」は含めない）
 const RECEIPT_RECENT_DAYS = 14; // 撮影画面に出す「最近撮った分」の日数
 const STOCK_IMPORT_AUTO_DAYS = 3; // 自動追加を画面に出す日数（今日を含めた暦日。取り消せるようにする）
 const COUPON_MENTION = ""; // 通知の先頭に付けるメンション（"@everyone" にすると付く）
@@ -194,17 +197,20 @@ function uploadReceipt(ss, data) {
       const t = receiptRead(sheet);
       const found = t.rows.find(o => String(o.id) === String(data.receiptId));
       if (!found) throw new Error("続きを足す1件が見つかりません。新しく撮ってください。");
+      if (String(found.status ?? "") === RECEIPT_READING) throw new Error(RECEIPT_READING_ERROR);
       if (String(found.status ?? "") !== "") throw new Error("この1件はもう読み取られています。新しく撮ってください。");
       const ids = receiptFileIds(found.fileIds);
       ids.push(saveReceiptFile(bytes, found.kind, found.id, ids.length + 1, now));
       receiptWrite(sheet, t.headers, found._row, { fileIds: ids.join(",") });
+      requestReceiptFire();
       return { id: found.id, count: ids.length };
     }
     const kind = RECEIPT_KINDS.indexOf(data.kind) !== -1 ? data.kind : "レシート";
-    if (kind === RECEIPT_KIND_MAIL) ensureMailSheet(ss); // 今夜 Claude が書く「郵便物」シートを用意する
+    if (kind === RECEIPT_KIND_MAIL) ensureMailSheet(ss); // Claude が書く「郵便物」シートを用意する
     const id = Utilities.getUuid();
     const fileId = saveReceiptFile(bytes, kind, id, 1, now);
     receiptAppend(sheet, { id: id, kind: kind, fileIds: fileId, uploadedAt: now });
+    requestReceiptFire();
     return { id: id, count: 1 };
   } finally {
     lock.releaseLock();
@@ -244,7 +250,8 @@ function saveReceiptFile(bytes, kind, id, n, now) {
 // ---- 撮影した分の一覧（直近 RECEIPT_RECENT_DAYS 日）と、まだ読まれていない件数 ----
 // recent：[{id, kind, uploadedAt, status, store, purchasedAt, total, payment, importId, note, count（写真の枚数）,
 //           items（明細の件数）, auto・confirm・skip（明細の判断ごとの件数）, coupons（このレシートから作ったクーポン・候補の件数）}]
-// unread：status が空か「再読」の件数（今夜読む分）
+// unread：status が空か「再読」の件数（これから読む分）、reading：「読取中」の件数
+// instant：即時の読み取り（receipt-fire.js）が有効か（true / false だけ。false なら夜 2:51 にだけ読む）
 function getReceiptSummary() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const rows = receiptRead(ss.getSheetByName(SHEET_RECEIPT)).rows;
@@ -272,6 +279,8 @@ function getReceiptSummary() {
       .map(o => Object.assign(receiptOut(o), { count: receiptFileIds(o.fileIds).length }, count(String(o.id)), mailOf(o)))
       .sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt))),
     unread: rows.filter(o => RECEIPT_UNREAD.indexOf(String(o.status ?? "")) !== -1).length,
+    reading: rows.filter(o => String(o.status ?? "") === RECEIPT_READING).length,
+    instant: receiptFireInstant(),
   };
 }
 
@@ -310,24 +319,26 @@ function getReceiptDetail(p) {
   };
 }
 
-// 在庫の判断を読み直す（読み取り済みのレシートだけ。status を「再読」にし、今夜 Claude が在庫の判断だけをやり直す）
+// 在庫の判断を読み直す（読み取り済みのレシートだけ。status を「再読」にし、次の読み取りで Claude が在庫の判断だけをやり直す）
 // ストックタグを後から付けた品目などを拾うため。クーポン・セール品目は書き直さない
 function rereadReceipt(ss, data) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const sheet = ensureReceiptSheets(ss); // 今夜 Claude が書く「レシート明細」シートもここで用意する
+    const sheet = ensureReceiptSheets(ss); // Claude が書く「レシート明細」シートもここで用意する
     const t = receiptRead(sheet);
     const found = t.rows.find(o => String(o.id) === String(data.id));
     if (!found) throw new Error("撮影した記録が見つかりません。読み込み直してください。");
     if (String(found.kind ?? "") !== "レシート") throw new Error("読み直せるのはレシートだけです。");
     const status = String(found.status ?? "");
-    if (status === RECEIPT_REREAD) throw new Error("すでに読み直しを頼んであります（今夜読みます）。");
+    if (status === RECEIPT_READING) throw new Error(RECEIPT_READING_ERROR);
+    if (status === RECEIPT_REREAD) throw new Error("すでに読み直しを頼んであります。");
     if (status !== "read") throw new Error("まだ読み取られていないレシートです。");
     const note = String(found.note ?? "");
     receiptWrite(sheet, t.headers, found._row, {
       status: RECEIPT_REREAD, note: (note ? note + " ／ " : "") + "在庫の読み直しを依頼：" + receiptNow(),
     });
+    requestReceiptFire(found.id);
   } finally {
     lock.releaseLock();
   }
@@ -342,6 +353,7 @@ function skipReceipt(ss, data) {
     const t = receiptRead(sheet);
     const found = t.rows.find(o => String(o.id) === String(data.id));
     if (!found) throw new Error("撮影した記録が見つかりません。読み込み直してください。");
+    if (String(found.status ?? "") === RECEIPT_READING) throw new Error(RECEIPT_READING_ERROR);
     if (String(found.status ?? "") !== "") throw new Error("この1件はもう読み取られています。");
     receiptWrite(sheet, t.headers, found._row, { status: "skipped", note: "アプリで取り消し：" + receiptNow() });
   } finally {

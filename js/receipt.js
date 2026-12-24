@@ -1,4 +1,4 @@
-// カメラ読み込み（レシート・クーポン・郵便物の撮影）：写真を縮めて GAS に送り、Google ドライブに保存する（読み取りは毎晩 2:51 に Claude が行う）
+// カメラ読み込み（レシート・クーポン・郵便物の撮影）：写真を縮めて GAS に送り、Google ドライブに保存する（読み取りは Claude が行う。即時の読み取りが有効なら数分後、そうでなければ毎晩 2:51）
 // ヘッダーのカメラのボタンから開く。長いレシート・通知は「続きを撮る」で同じ1件に写真を足す
 // 撮影はカメラだけ（アルバムからは選ばない）。カメラで撮った写真は iPhone の「写真」アプリには保存されない
 // 郵便物は1枚撮るごとに「送る前に隠す」画面を出し、指で塗った四角を黒で画素に焼き込んでから送る
@@ -10,18 +10,23 @@ const RECEIPT_KIND_MAIL = '郵便物';
 const RECEIPT_KINDS = ['レシート', 'クーポン', RECEIPT_KIND_MAIL]; // 撮影の種類（並び順）
 const REDACT_MIN_PX = 8; // 隠す四角の縦か横がこれ未満（画面上の px）ならタップとみなして無視する
 // current：撮影中の1件（{id, kind, count}。続きを撮ると同じ1件に足す）、kind：選んでいる種類、sending：送信中、
-// summary：最近撮った分と未読の件数、redact：隠す画面で塗っている写真（{url, img, rects, kind}。送る・捨てると null）
-const capture = {current:null, kind:'レシート', sending:false, summary:null, summaryBox:null, redact:null};
+// summary：最近撮った分と未読・読取中の件数、leadBox：撮影の画面の説明文、redact：隠す画面で塗っている写真（{url, img, rects, kind}。送る・捨てると null）
+const capture = {current:null, kind:'レシート', sending:false, summary:null, summaryBox:null, leadBox:null, redact:null};
+// 読み取りが終わるのを待つ間の、一覧の自動の読み込み直し（撮影シートを開いている間だけ）
+const RECEIPT_POLL_MS = 60000;          // 読み込み直す間隔
+const RECEIPT_POLL_MAX_MS = 15 * 60000; // 開いてから（写真を送る・読み直しを頼むと、そこから）続ける長さ
+const receiptPoll = {timer:0, until:0, seq:0}; // seq：一覧の読み込みの通し番号（遅れて届いた古い返事を捨てる）
 
 document.getElementById('camera-btn').addEventListener('click', ()=>{
   releaseRedact();
   capture.current = null;
   openSheet('receipt', tmCapture);
+  extendReceiptPoll();
   loadReceiptSummary();
 });
 // 隠す画面のままシートを閉じたら、塗る前の写真を捨てる
 ['tm-close', 'tm-backdrop'].forEach(id=>document.getElementById(id).addEventListener('click', ()=>{
-  if(!tmBackdrop.classList.contains('show')) releaseRedact();
+  if(!tmBackdrop.classList.contains('show')){ releaseRedact(); stopReceiptPoll(); }
 }));
 
 // カメラを開いて写真を撮る（ボタンのタップの中で呼ぶ）
@@ -101,6 +106,7 @@ function uploadPhoto(kind, image, dir = 0){
     .then(res=>{
       if(res.status !== 'success') throw new Error(res.message || '送信に失敗しました');
       capture.current = {id:res.id, kind, count:res.count};
+      extendReceiptPoll();
       toast(res.count > 1 ? `${res.count}枚目を送りました` : `${kind}を送りました`);
     })
     // 時間切れでも GAS 側では保存できていることがあるので、最近撮った分を読み込み直して確かめられるようにする
@@ -120,6 +126,7 @@ function tmCapture(){
   const busy = capture.sending;
   const btn = (label, cls, onclick)=>h('button', {type:'button', class:cls, disabled:busy, onclick}, label);
   const cur = capture.current;
+  capture.leadBox = null;
   if(busy) tmBody.append(h('div', {class:'capture-status'}, '送信中…（写真を縮めて保存しています）'));
   if(cur){
     const what = cur.kind === RECEIPT_KIND_MAIL ? '長い通知' : '長いレシート';
@@ -130,8 +137,8 @@ function tmCapture(){
       btn('続きを撮る', 'tm-btn tm-wide capture-main', ()=>sendPhoto(cur.kind)),
       btn('終わる（別の1件を撮る）', 'cancel-btn', ()=>{ capture.current = null; tmRender(); }));
   } else {
-    tmBody.append(h('p', {class:'tm-note tm-lead'},
-      '写真は Google ドライブに保存し、毎晩 2:51 に Claude が読み取って、在庫・クーポンに反映します（郵便物は期限・金額・要点を読み取ります）。反映した内容は翌朝からアプリで確認できます。'));
+    capture.leadBox = h('p', {class:'tm-note tm-lead'}); // 文は drawReceiptSummary で入れる（即時の読み取りが有効かで変わる）
+    tmBody.append(capture.leadBox);
     const kindBox = h('div', {class:'capture-kind'});
     const drawKinds = ()=>kindBox.replaceChildren(
       h('div', {class:'seg capture-seg', role:'radiogroup', 'aria-label':'撮影の種類'}, RECEIPT_KINDS.map(k=>h('button', {
@@ -273,16 +280,66 @@ function tmRedact(){
 window.addEventListener('resize', ()=>{ if(capture.redact && capture.redact.fit) capture.redact.fit(); });
 
 // 最近撮った分と、まだ読まれていない件数を読み込む
-function loadReceiptSummary(){
+// quiet：自動の読み込み直し。失敗しても今の一覧を残し、読み込む間に撮影・送信が始まっていたら結果を使わない
+function loadReceiptSummary(quiet = false){
+  const seq = ++receiptPoll.seq;
   return getFromGas('action=getReceipts')
-    .then(data=>{ capture.summary = data; drawReceiptSummary(); })
+    .then(data=>{
+      if(seq !== receiptPoll.seq || (quiet && receiptPollPaused())) return;
+      const before = capture.summary;
+      capture.summary = data;
+      drawReceiptSummary();
+      if(receiptReadDone(before, data)){ loadStock(); loadStockImports(); loadCoupons(); }
+    })
     .catch(err=>{
-      if(capture.summaryBox && capture.summaryBox.isConnected){
+      if(!quiet && seq === receiptPoll.seq && capture.summaryBox && capture.summaryBox.isConnected){
         capture.summaryBox.replaceChildren(h('p', {class:'tm-note'}, `最近撮った分を読み込めませんでした（${errMsg(err)}）`));
       }
-    });
+    })
+    .finally(()=>{ if(seq === receiptPoll.seq) scheduleReceiptPoll(); });
 }
-const RECEIPT_STATUS = {'':'今夜読みます', read:'読み取り済み', error:'読み取れませんでした', skipped:'読みません', 再読:'今夜 在庫の判断を読み直します'};
+// 前の一覧（before）から、読み取りが終わったか：「読取中」がなくなったか、読み込みの合間に未読から読み取り済みになった
+function receiptReadDone(before, now){
+  if(!before || now.reading) return false;
+  const read = new Set(now.recent.filter(r=>r.status === 'read').map(r=>r.id));
+  return before.reading > 0 || before.recent.some(r=>(r.status === '' || r.status === '再読') && read.has(r.id));
+}
+// ---------- 一覧の自動の読み込み直し ----------
+// 撮影シートを開いていて、即時の読み取りが有効で、読取中か未読がある間だけ動かす
+const receiptSheetOpen = ()=>tm.sheet === 'receipt' && tmBackdrop.classList.contains('show');
+const receiptPollPaused = ()=>capture.sending || tm.busy || !!capture.redact; // 送信中・「送る前に隠す」画面
+function extendReceiptPoll(){ receiptPoll.until = Date.now() + RECEIPT_POLL_MAX_MS; }
+function stopReceiptPoll(){ clearTimeout(receiptPoll.timer); }
+function scheduleReceiptPoll(){
+  stopReceiptPoll();
+  const s = capture.summary;
+  if(!s || !s.instant || !(s.reading || s.unread) || !receiptSheetOpen()) return;
+  receiptPoll.timer = setTimeout(()=>{
+    if(!receiptSheetOpen() || Date.now() > receiptPoll.until) return;
+    if(receiptPollPaused()) scheduleReceiptPoll(); // 終わるまで次の回に回す
+    else loadReceiptSummary(true);
+  }, RECEIPT_POLL_MS);
+}
+
+// ---------- 状態と、いつ読むかの文 ----------
+// 即時の読み取りが有効なら数分後に読む。無効（GAS に起動の設定がない・止めている）なら夜 2:51 にだけ読む
+const receiptInstant = ()=>!!(capture.summary && capture.summary.instant);
+const RECEIPT_READING = '読取中'; // Claude が読んでいる途中の status
+const RECEIPT_STATUS = {'':'今夜読みます', read:'読み取り済み', error:'読み取れませんでした', skipped:'読みません', 再読:'今夜 在庫の判断を読み直します', [RECEIPT_READING]:'いま読み取っています'};
+const RECEIPT_STATUS_INSTANT = {'':'まもなく読みます', 再読:'まもなく在庫の判断を読み直します'};
+const receiptStatusText = status=>(receiptInstant() && RECEIPT_STATUS_INSTANT[status]) || RECEIPT_STATUS[status] || status;
+const receiptWhenRead = ()=>receiptInstant() ? '数分後に Claude が読み取ります。読めなかった分は夜 2:51 に読みます。' : '今夜 2:51 に読み取ります。';
+function receiptLeadText(){
+  return receiptInstant()
+    ? '写真は Google ドライブに保存し、数分後に Claude が読み取って、在庫・クーポンに反映します（郵便物は期限・金額・要点を読み取ります）。読めなかった分は夜 2:51 に読みます。'
+    : '写真は Google ドライブに保存し、毎晩 2:51 に Claude が読み取って、在庫・クーポンに反映します（郵便物は期限・金額・要点を読み取ります）。反映した内容は翌朝からアプリで確認できます。';
+}
+// 一覧の上の、読取中と未読の件数
+function receiptCountText(s){
+  const reading = s.reading ? `いま ${s.reading}件を読み取っています。` : '';
+  if(!s.unread) return reading || 'まだ読まれていない写真はありません。';
+  return `${reading}まだ読まれていないのは ${s.unread}件です（${s.instant ? 'まもなく読みます。読めなかった分は夜 2:51 に読みます' : '今夜 2:51 に読みます'}）。`;
+}
 const RECEIPT_RECENT_LABEL = '14日'; // 撮影画面に出す期間（GAS の RECEIPT_RECENT_DAYS）
 // 「yyyy/MM/dd HH:mm」→「10/18 19:39」
 function receiptWhen(v){
@@ -293,22 +350,23 @@ function receiptWhen(v){
 // 郵便物の読み取り済みは「差出人 件名」（通知が複数なら「・」でつなぐ）
 function receiptDigest(r){
   const status = String(r.status || '');
-  if(status !== 'read' && status !== '再読') return RECEIPT_STATUS[status] || status;
+  if(status !== 'read' && status !== '再読') return receiptStatusText(status);
   if(r.kind === RECEIPT_KIND_MAIL){
-    return (r.mails || []).map(m=>[m.sender, m.title].filter(Boolean).join(' ')).filter(Boolean).join('・') || RECEIPT_STATUS[status];
+    return (r.mails || []).map(m=>[m.sender, m.title].filter(Boolean).join(' ')).filter(Boolean).join('・') || receiptStatusText(status);
   }
   const head = [r.store, r.total ? `¥${Number(r.total).toLocaleString()}` : ''].filter(Boolean).join(' ');
   const stock = r.items ? `在庫 ${[r.auto ? `自動${r.auto}` : '', r.confirm ? `確認${r.confirm}` : '', r.skip ? `対象外${r.skip}` : ''].filter(Boolean).join('・')}` : '';
-  return [head, stock, r.coupons ? `クーポン${r.coupons}` : '', status === '再読' ? '読み直し待ち' : ''].filter(Boolean).join('・');
+  return [head, stock, r.coupons ? `クーポン${r.coupons}` : '', status === '再読' ? (receiptInstant() ? 'まもなく読み直します' : '読み直し待ち') : ''].filter(Boolean).join('・');
 }
 function drawReceiptSummary(){
+  if(capture.leadBox) capture.leadBox.textContent = receiptLeadText();
   const box = capture.summaryBox;
   if(!box || !box.isConnected) return;
   const s = capture.summary;
   if(!s){ box.replaceChildren(h('p', {class:'tm-note'}, '最近撮った分を読み込み中…')); return; }
   box.replaceChildren(
     h('h3', {}, `最近撮った分（${RECEIPT_RECENT_LABEL}・${s.recent.length}件）`),
-    h('p', {class:'tm-note tm-lead'}, (s.unread ? `まだ読まれていないのは ${s.unread}件です（今夜 2:51 に読みます）。` : 'まだ読まれていない写真はありません。')
+    h('p', {class:'tm-note tm-lead'}, receiptCountText(s)
       + 'タップすると、在庫・クーポンにどう反映したか（郵便物は読み取った内容）を見られます。'),
     ...s.recent.map(r=>{
       const status = String(r.status || '');
@@ -360,11 +418,12 @@ function drawReceiptDetail(d){
   tmBody.append(h('div', {class:'import-info'},
     h('div', {class:'top'}, h('span', {}, r.store || r.kind || 'レシート'), r.total ? h('b', {}, `¥${Number(r.total).toLocaleString()}`) : ''),
     h('div', {class:'sub'}, [r.purchasedAt ? `購入 ${receiptWhen(r.purchasedAt) || r.purchasedAt}` : '', r.payment, `撮影 ${receiptWhen(r.uploadedAt)}`].filter(Boolean).join(' ・ ')),
-    h('div', {class:'sub'}, `状態：${RECEIPT_STATUS[status] || status}`),
+    h('div', {class:'sub'}, `状態：${receiptStatusText(status)}`),
     photoLinks(r.files)));
   if(r.note) tmBody.append(h('p', {class:'tm-note tm-lead'}, `Claude のメモ：${r.note}`));
-  if(status === '' || status === 'skipped' || status === 'error'){
-    if(status === '') tmBody.append(h('p', {class:'tm-note'}, '今夜 2:51 に読み取ります。読み取ったあと、ここに在庫・クーポンへの反映が出ます。'));
+  if(['', RECEIPT_READING, 'skipped', 'error'].includes(status)){
+    if(status === '') tmBody.append(h('p', {class:'tm-note'}, `${receiptWhenRead()}読み取ったあと、ここに在庫・クーポンへの反映が出ます。`));
+    if(status === RECEIPT_READING) tmBody.append(h('p', {class:'tm-note'}, 'いま Claude が読み取っています。終わると、ここに在庫・クーポンへの反映が出ます。'));
     return;
   }
 
@@ -386,7 +445,7 @@ function drawReceiptDetail(d){
           si ? h('div', {class:'sub state'}, `→ ${STOCK_IMPORT_STATUS[String(si.status || '')] || si.status}${stockImportAmount(si)}`) : ''));
       });
     } else {
-      stockBody.push(h('p', {class:'tm-note'}, '品目ごとの記録がありません（品目の記録を始める前に読んだレシートです）。下の「在庫の判断を読み直す」を押すと、今夜記録されます。'));
+      stockBody.push(h('p', {class:'tm-note'}, '品目ごとの記録がありません（品目の記録を始める前に読んだレシートです）。下の「在庫の判断を読み直す」を押すと、' + (receiptInstant() ? '数分後に記録されます。' : '今夜記録されます。')));
     }
     (d.otherStockImports || []).forEach(si=>stockBody.push(h('div', {class:'receipt-line'},
       h('div', {class:'main'}, h('span', {}, `${si.itemName}${Number(si.qty) > 1 ? ` ×${si.qty}` : ''}`),
@@ -409,14 +468,17 @@ function drawReceiptDetail(d){
   // 在庫の判断を読み直す
   if(r.kind !== 'レシート') return;
   if(status === '再読'){
-    tmBody.append(h('p', {class:'tm-note'}, '在庫の判断の読み直しを頼んであります。今夜 2:51 に読み直します。'));
+    tmBody.append(h('p', {class:'tm-note'}, '在庫の判断の読み直しを頼んであります。'
+      + (receiptInstant() ? '数分後に Claude が読み直します。読めなかった分は夜 2:51 に読みます。' : '今夜 2:51 に読み直します。')));
     return;
   }
   const btn = h('button', {type:'button', class:'cancel-btn'}, '在庫の判断を読み直す');
   btn.addEventListener('click', ()=>rereadReceipt(r, btn));
   tmBody.append(h('div', {class:'tm-section tm-danger'},
     h('h3', {}, '在庫の判断を読み直す'),
-    h('p', {class:'tm-note'}, '在庫の商品にタグ「ストック」を後から付けたときなどに使います。今夜 2:51 に Claude がこのレシートの在庫の判断だけをやり直します。クーポンはそのままで、すでに在庫に足した品目は二重に足しません。'),
+    h('p', {class:'tm-note'}, '在庫の商品にタグ「ストック」を後から付けたときなどに使います。'
+      + (receiptInstant() ? '数分後に Claude がこのレシートの在庫の判断だけをやり直します（できなかったときは夜 2:51）。' : '今夜 2:51 に Claude がこのレシートの在庫の判断だけをやり直します。')
+      + 'クーポンはそのままで、すでに在庫に足した品目は二重に足しません。'),
     btn));
 }
 
@@ -429,11 +491,12 @@ function drawMailDetail(d){
   tmBody.append(h('div', {class:'import-info'},
     h('div', {class:'top'}, h('span', {}, first.sender || r.kind)),
     h('div', {class:'sub'}, `撮影 ${receiptWhen(r.uploadedAt)}`),
-    h('div', {class:'sub'}, `状態：${RECEIPT_STATUS[status] || status}`),
+    h('div', {class:'sub'}, `状態：${receiptStatusText(status)}`),
     photoLinks(r.files, '郵便物の写真を開く')));
   if(r.note) tmBody.append(h('p', {class:'tm-note tm-lead'}, `Claude のメモ：${r.note}`));
-  if(status === '' || status === 'skipped' || status === 'error'){
-    if(status === '') tmBody.append(h('p', {class:'tm-note'}, '今夜 2:51 に読み取ります。読み取ったあと、ここに期限・金額・要点が出ます。'));
+  if(['', RECEIPT_READING, 'skipped', 'error'].includes(status)){
+    if(status === '') tmBody.append(h('p', {class:'tm-note'}, `${receiptWhenRead()}読み取ったあと、ここに期限・金額・要点が出ます。`));
+    if(status === RECEIPT_READING) tmBody.append(h('p', {class:'tm-note'}, 'いま Claude が読み取っています。終わると、ここに期限・金額・要点が出ます。'));
     return;
   }
   if(!mails.length){ tmBody.append(h('p', {class:'tm-note'}, '読み取った内容がありません')); return; }
@@ -459,7 +522,8 @@ function rereadReceipt(r, btn){
   postToGas({type:'receipt', action:'reread', id:r.id})
     .then(res=>{
       if(res.status !== 'success') throw new Error(res.message || '依頼に失敗しました');
-      toast('今夜、在庫の判断を読み直します');
+      toast(receiptInstant() ? 'まもなく、在庫の判断を読み直します' : '今夜、在庫の判断を読み直します');
+      extendReceiptPoll();
       r.status = '再読';
       tm.busy = false;
       tmRender();
