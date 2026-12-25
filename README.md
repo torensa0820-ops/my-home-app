@@ -116,7 +116,7 @@ Googleカレンダーへの書き方（Claude のチャットから入れる予�
 三井住友カード（NL）の使いすぎを防ぐため、カードの「ご利用のお知らせ」メールが届くたびに、今月の利用合計・予算の残り・1日あたりの目安を Discord に送る。カードは月末締め・翌月26日払いで、予算は**利用日の月（1日〜末日）**で数える。
 
 ```text
-カード利用 → 三井住友カード → iCloud メール（takaryu0820_ryka@icloud.com）→ (ルールで転送) → 読み取り用 Gmail
+カード利用 → 三井住友カード → iCloud メール → (ルールで転送) → 読み取り用 Gmail
   → gas-card-mail の importCardUsageMails（5分ごと）が読み、「カード利用」シートに追記
   → くらしログの GAS の cardBudgetTick（5分ごと）が、固定払いを足し、notifiedAt が空の行を Discord に送る
 ```
