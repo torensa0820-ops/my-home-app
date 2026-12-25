@@ -1,0 +1,51 @@
+// verify が本当に間違いを見つけるかを確かめる：node .claude/skills/verify/self-check.mjs
+// アプリの一時コピーをわざと壊し、狙った確認が失敗することを見る（元のファイルには触れない）
+// テストや画面の確認の仕組みを変えたときに動かす。ふだんの確認では不要
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { REPO_ROOT, SKILL_DIR } from './lib/app-root.mjs';
+
+const chore = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/chore-rule.test.mjs')];
+const shared = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/shared.test.mjs')];
+const screen = [path.join(SKILL_DIR, 'screen.mjs'), '--tabs-only'];
+// expect：出力の「✗／✖」の行に含まれるはずの文字（null なら、壊さずに成功すること）
+const CASES = [
+  { name: '壊さないコピーは成功する', args: chore, expect: null },
+  { name: '月末の計算（31日のない月）', args: chore, file: 'gas/chore-rule.js', from: 'Math.min(day, last)', to: 'day', expect: '毎月31日：2月は末日' },
+  { name: '月の最後の日の計算', args: chore, file: 'gas/chore-rule.js', from: 'd.getMonth() + 1, 0).getDate()', to: 'd.getMonth() + 1, 0).getDate() - 1', expect: '毎月末日：うるう年' },
+  { name: '買う目安の判定', args: shared, file: 'gas/shared.js', from: 'g.total <= g.reorderAt', to: 'g.total < g.reorderAt', expect: '合計が目安と同じ' },
+  { name: '一覧が空になる', args: screen, file: 'js/stock.js', from: 'const all = groupStock();', to: 'const all = [];', expect: '在庫：偽のデータが一覧に出ている' },
+  { name: 'JavaScript のエラー', args: screen, file: 'js/app-key.js', from: '\ndrawAppKey();', to: '\ndrawAppKey();\nsetTimeout(()=>noSuchFunction());', expect: 'JavaScript のエラーがない' },
+  { name: '差し替えから漏れた GAS への通信', args: screen, file: 'js/main.js', from: '\nrenderThumb();\n', to: "\nrenderThumb();\nfetch(GAS_URL + '?action=getAll').catch(()=>{});\n", expect: '差し替えから漏れた通信がない' },
+];
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'kurashilog-selfcheck-'));
+async function runCase(c, i) {
+  const root = path.join(temp, String(i), 'app');
+  for (const f of ['index.html', 'apple-touch-icon.png', 'js', 'css', 'gas']) fs.cpSync(path.join(REPO_ROOT, f), path.join(root, f), { recursive: true });
+  if (c.file) {
+    const file = path.join(root, c.file);
+    const src = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    if (!src.includes(c.from)) return { ...c, ok: false, why: `${c.file} に壊す場所が見つかりません（コードが変わったら self-check.mjs も直す）` };
+    fs.writeFileSync(file, src.replace(c.from, () => c.to));
+  }
+  const env = { ...process.env, TZ: 'Asia/Tokyo', VERIFY_ROOT: root, VERIFY_OUTPUT: path.join(temp, String(i), 'output') };
+  const { code, out } = await new Promise(done => {
+    const p = spawn(process.execPath, c.args, { env });
+    let out = '';
+    p.stdout.setEncoding('utf8').on('data', d => { out += d; });
+    p.stderr.setEncoding('utf8').on('data', d => { out += d; });
+    p.on('close', code => done({ code, out }));
+  });
+  const caught = c.expect && out.split('\n').some(l => /^\s*[✗✖]/.test(l) && l.includes(c.expect));
+  const ok = c.expect === null ? code === 0 : code !== 0 && !!caught;
+  return { ...c, ok, why: ok ? '' : `終了コード ${code}\n${out}` };
+}
+
+let results;
+try { results = await Promise.all(CASES.map(runCase)); }
+finally { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); }
+for (const r of results) console.log(`${r.ok ? '✓' : '✗'} ${r.name}${r.expect && r.ok ? ` → 「${r.expect}」が失敗した` : ''}${r.why ? '\n' + r.why : ''}`);
+process.exitCode = results.every(r => r.ok) ? 0 : 1;

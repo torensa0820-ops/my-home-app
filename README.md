@@ -630,3 +630,5 @@ clasp deploy -i AKfycbzCsng8oDxwQnSnUlxz1m3ANECSSH1tkmK1GIhowAkyhAM_ao7BydA1venB
 - **日付**：GAS は `Asia/Tokyo` で動く。やることの予定日時は、日本時間で計算する
 - **写真**：送る前に画面で長い辺 1600px・JPEG（品質 0.8）に縮める（iPhone の HEIC もここで JPEG になる）。1枚ずつ送るので、時間切れになっても撮った写真がまとめて失われることはない。時間切れのときは、撮影画面の「今日撮った分」で届いたか確かめる
 - **動作確認**：手元では Edge のヘッドレスモードで `index.html` を開いてスクリーンショットを撮れる（`msedge --headless=new --screenshot=... --window-size=520,900 file:///.../index.html`）。ヘッドレスの Edge は幅が約500px より狭くならない
+  - ふだんは `node .claude/skills/verify/verify.mjs` でまとめて確かめる（約20秒。Node.js 22 以上と Edge が必要）。日付計算と共通の判定のテストに加え、偽のデータと固定した日時で4つのタブを 390px 幅で開き、エラー・一覧の中身・取得に失敗したときの表示を見る。本番の GAS には通信しない。スクリーンショットは `.claude/skills/verify/output/` に残る（コミットには入らない）
+  - iPhone での操作感・表示と GAS のシートの読み書きは対象外。詳しくは `.claude/skills/verify/SKILL.md`

@@ -1,3 +1,6 @@
 # この PC だけの Claude Code の設定
 CLAUDE.local.md
 .claude/settings.local.json
+
+# 動作確認（.claude/skills/verify）のスクリーンショット
+.claude/skills/verify/output/
