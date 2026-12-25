@@ -7,7 +7,7 @@
 // ・予定の説明欄の1行目に「入れた人：れん」（ラベルが「2人」なら「入れた人：れん（参加：2人）」）、2行目に「ラベル：…」、
 //   1行空けてメモを書く（Claude のチャットから入れる予定と同じ書き方）。以前の「入れた人：あず／ラベル：誕生日（TimeTreeから移行）」の1行の形も読む
 // =========================================================
-const CAL_SHARED_ID = "family10729999418684369879@group.calendar.google.com"; // 共有カレンダー「新アズールレーン」（読み書きするのはこれだけ）
+const CAL_SHARED_ID_PROP = "CAL_SHARED_ID"; // 共有カレンダー「新アズールレーン」の ID を入れるスクリプトプロパティ（ID はコードに書かない）
 const CAL_HOLIDAY_ID = "ja.japanese#holiday@group.v.calendar.google.com";   // 日本の祝日（読むだけ）
 const CAL_TZ = "Asia/Tokyo";
 const SHEET_CAL_LABEL = "予定ラベル";
@@ -36,6 +36,14 @@ const CAL_DEFAULT_LABELS = [
   { name: "クトゥルフ", colorId: "3", owner: "" },
   { name: "その他", colorId: "1", owner: "" },
 ];
+
+// 共有カレンダーの ID（読み書きするのはこのカレンダーだけ）。何度も使うので、1回の実行の中では覚えておく
+let calSharedIdCache = "";
+function calSharedId() {
+  if (!calSharedIdCache) calSharedIdCache = String(PropertiesService.getScriptProperties().getProperty(CAL_SHARED_ID_PROP) || "").trim();
+  if (!calSharedIdCache) throw new Error("スクリプトプロパティ " + CAL_SHARED_ID_PROP + " に共有カレンダーの ID がありません。");
+  return calSharedIdCache;
+}
 
 // ---- ラベル ----
 
@@ -115,13 +123,13 @@ function getCalendar(p) {
   if (!from || !to) throw new Error("期間が不正です: " + p.from + "〜" + p.to);
   if (to < from || (to - from) / 86400000 > CAL_MAX_DAYS) throw new Error("期間が長すぎます。");
   const labels = getCalendarLabels();
-  const items = calListAll(CAL_SHARED_ID, {
+  const items = calListAll(calSharedId(), {
     timeMin: calRfc(from), timeMax: calRfc(calAddDays(to, 1)), singleEvents: true, orderBy: "startTime", maxResults: 2500,
   });
   const masters = {}; // 繰り返しの親の予定（id → 予定）
   items.forEach(ev => {
     if (ev.recurringEventId && !(ev.recurringEventId in masters)) {
-      try { masters[ev.recurringEventId] = Calendar.Events.get(CAL_SHARED_ID, ev.recurringEventId); }
+      try { masters[ev.recurringEventId] = Calendar.Events.get(calSharedId(), ev.recurringEventId); }
       catch (e) { masters[ev.recurringEventId] = null; }
     }
   });
@@ -284,18 +292,18 @@ function calendarAction(ss, data) {
   const opts = { sendUpdates: "none" };
 
   if (data.action === "delete") {
-    const ev = Calendar.Events.get(CAL_SHARED_ID, String(data.id));
+    const ev = Calendar.Events.get(calSharedId(), String(data.id));
     if (ev.recurringEventId && data.scope === "following") {
-      const master = Calendar.Events.get(CAL_SHARED_ID, ev.recurringEventId);
+      const master = Calendar.Events.get(calSharedId(), ev.recurringEventId);
       const orig = ev.originalStartTime || ev.start;
       // この回より前に残る回がなければ（最初の回か、前の回をすべて消してあれば）、繰り返し全体を消す（中身のない繰り返しを残さない）
       const before = calEventStartKey(master.start) === calEventStartKey(orig) ? [] :
-        (Calendar.Events.instances(CAL_SHARED_ID, master.id, { timeMax: orig.dateTime || calRfc(calParseYmd(orig.date)), maxResults: 1 }).items || [])
+        (Calendar.Events.instances(calSharedId(), master.id, { timeMax: orig.dateTime || calRfc(calParseYmd(orig.date)), maxResults: 1 }).items || [])
           .filter(x => x.status !== "cancelled");
-      if (!before.length) Calendar.Events.remove(CAL_SHARED_ID, master.id, opts);
-      else Calendar.Events.patch({ recurrence: calWithUntil(master.recurrence, orig) }, CAL_SHARED_ID, master.id, opts);
+      if (!before.length) Calendar.Events.remove(calSharedId(), master.id, opts);
+      else Calendar.Events.patch({ recurrence: calWithUntil(master.recurrence, orig) }, calSharedId(), master.id, opts);
     } else {
-      Calendar.Events.remove(CAL_SHARED_ID, ev.id, opts);
+      Calendar.Events.remove(calSharedId(), ev.id, opts);
     }
     return null;
   }
@@ -305,21 +313,21 @@ function calendarAction(ss, data) {
   if (data.action === "add") {
     const res = Object.assign(calResource(input, ""), { reminders: { useDefault: true } });
     if (input.recurrence !== CAL_RECUR_NONE) res.recurrence = ["RRULE:FREQ=" + CAL_RECURRENCES[input.recurrence]];
-    const created = Calendar.Events.insert(res, CAL_SHARED_ID, opts);
+    const created = Calendar.Events.insert(res, calSharedId(), opts);
     return calEventOut(created, labels, null);
   }
 
-  const ev = Calendar.Events.get(CAL_SHARED_ID, String(data.id));
+  const ev = Calendar.Events.get(calSharedId(), String(data.id));
   const note = calParseDescription(ev.description, labels).note; // 「（TimeTreeから移行）」などは残す
   const res = calResource(input, note);
   if (ev.recurringEventId && data.scope === "all") {
-    const master = Calendar.Events.get(CAL_SHARED_ID, ev.recurringEventId);
+    const master = Calendar.Events.get(calSharedId(), ev.recurringEventId);
     Object.assign(res, calShiftMaster(master, ev, input));
     if (input.recurrence === CAL_RECUR_NONE) res.recurrence = [];
     else if (input.recurrence !== CAL_RECUR_OTHER && calRecurrenceName(master.recurrence) !== input.recurrence) {
       res.recurrence = calReplaceFreq(master.recurrence, CAL_RECURRENCES[input.recurrence]);
     }
-    const saved = Calendar.Events.patch(res, CAL_SHARED_ID, master.id, opts);
+    const saved = Calendar.Events.patch(res, calSharedId(), master.id, opts);
     return calEventOut(saved, labels, null);
   }
   if (!ev.recurringEventId) {
@@ -330,8 +338,8 @@ function calendarAction(ss, data) {
       res.recurrence = cur === CAL_RECUR_NONE ? ["RRULE:FREQ=" + CAL_RECURRENCES[input.recurrence]] : calReplaceFreq(ev.recurrence, CAL_RECURRENCES[input.recurrence]);
     }
   }
-  const saved = Calendar.Events.patch(res, CAL_SHARED_ID, ev.id, opts);
-  return calEventOut(saved, labels, ev.recurringEventId ? Calendar.Events.get(CAL_SHARED_ID, ev.recurringEventId) : null);
+  const saved = Calendar.Events.patch(res, calSharedId(), ev.id, opts);
+  return calEventOut(saved, labels, ev.recurringEventId ? Calendar.Events.get(calSharedId(), ev.recurringEventId) : null);
 }
 
 // 画面から届いた内容をそろえる
@@ -440,7 +448,7 @@ function calEventStartKey(t) { return t.date ? t.date : String(new Date(t.dateTi
 
 // ---- セットアップ ----
 
-// 【一度だけ実行】予定タブの用意（何度実行しても重複しない）
+// 【一度だけ実行】予定タブの用意（何度実行しても重複しない）。先にスクリプトプロパティ CAL_SHARED_ID を入れておく
 // 1. 「予定ラベル」シートを作り、足りない列を足す
 // 2. 最初のラベル（CAL_DEFAULT_LABELS）のうち、同じ name のラベルがないものを作る
 // 3. 共有カレンダーと祝日のカレンダーを1回読む（初回はカレンダーの権限の許可を求められる）
@@ -455,7 +463,7 @@ function setupCalendarLabels() {
     receiptAppend(sheet, { id: Utilities.getUuid(), name: def.name, colorId: def.colorId, owner: def.owner, sortOrder: ++order, active: true, createdAt: new Date() });
     added++;
   });
-  const shared = Calendar.Calendars.get(CAL_SHARED_ID);
+  const shared = Calendar.Calendars.get(calSharedId());
   const now = new Date();
   const holidays = calHolidays(now, calAddDays(now, 60));
   Logger.log(`ラベルを${added}件作りました。共有カレンダー「${shared.summary}」を読めました。祝日（60日以内）：${holidays.map(h => h.date + " " + h.name).join("、") || "なし"}`);

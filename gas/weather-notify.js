@@ -663,13 +663,13 @@ function readExpiringStock(now) {
 
 // ---- 朝のブリーフィング：予定・カード予算 ----
 
-// 共有カレンダー「新アズールレーン」（CAL_SHARED_ID）の今日・明日の予定（マイカレンダーは読まない）
+// 共有カレンダー「新アズールレーン」（calSharedId）の今日・明日の予定（マイカレンダーは読まない）
 // 返り値：[{ day: "yyyy-MM-dd", allDay, time: "H:mm", title, until: "M/d" か null }]（日・終日が先・開始時刻の順）
 // 前の日から続いている予定は今日の分として1回だけ出す
 function readBriefingEvents(now) {
   const today = wxFmt(now, "yyyy-MM-dd");
   const from = calParseYmd(today);
-  const items = calListAll(CAL_SHARED_ID, {
+  const items = calListAll(calSharedId(), {
     timeMin: calRfc(from), timeMax: calRfc(calAddDays(from, 2)), singleEvents: true, orderBy: "startTime", maxResults: 250,
   });
   return items.filter(ev => ev.status !== "cancelled" && ev.start).map(ev => {
