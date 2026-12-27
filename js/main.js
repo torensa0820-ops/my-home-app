@@ -343,6 +343,7 @@ getFromGas('action=getAll')
     loadStockImports(all.stockImports || {pending:[], auto:[]});
     loadCoupons(all.coupons || []);
     loadReminders(all.reminders);
+    loadMeals(all.meals);
     loadCalLabels(all.calendarLabels || []); // 予定は続けて今月の前後を読み始める
   })
   .catch(err=>{
@@ -350,5 +351,6 @@ getFromGas('action=getAll')
     document.getElementById('stock-list').replaceChildren(loadErrorView(err, ()=>{ reloadList('stock-list', loadStock); loadStockImports(); }));
     document.getElementById('coupons').replaceChildren(loadErrorView(err, ()=>reloadList('coupons', loadCoupons)));
     todoShowLoadError(err);
+    meal.lost = true; // 献立は、予定タブを開いたときに読み直す
     calShowLoadError(err);
   });

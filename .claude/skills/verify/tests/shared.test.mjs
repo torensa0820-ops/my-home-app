@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { loadGas } from '../lib/load-gas.mjs';
 
 loadGas('shared.js');
-const { normText, splitTags, parseReorderAt, stockBuyReason, storeKey, storeAliases, parseRepeat, repeatMatches, repeatLabel } = globalThis;
+const { normText, splitTags, parseReorderAt, stockBuyReason, storeKey, storeAliases, storeNames, storePrefix, parseRepeat, repeatMatches, repeatLabel } = globalThis;
 
 test('normText：英数字は半角、カタカナは全角、前後の空白を除く', () => {
   assert.equal(normText('　ＡＢＣ１２３　'), 'ABC123');
@@ -47,6 +47,15 @@ test('店名：全角・大文字・空白・「・」の違いを無視し、�
   assert.equal(storeKey('Ｓａｍｐｌｅ・ マート'), storeKey('sampleマート'));
   assert.deepEqual(storeAliases('DAISO,ダイソー'), ['daiso', 'ダイソー']);
   assert.deepEqual(storeAliases(''), []);
+});
+
+test('店名：2つ以上の店があるリストだけ、店名を付ける', () => {
+  assert.deepEqual(storeNames('みほんマート, みほん商店，ミホンマート,みほん・マート'), ['みほんマート', 'みほん商店', 'ミホンマート']);
+  assert.equal(storePrefix('みほんマート,みほん商店', 'みほん マート'), 'みほんマート：');
+  assert.equal(storePrefix('みほんマート,みほん商店', 'みほんドラッグ'), '');
+  assert.equal(storePrefix('みほんマート', 'みほんマート'), '');
+  assert.equal(storePrefix('みほんマート,みほん・マート', 'みほんマート'), '');
+  assert.equal(storePrefix('', 'みほんマート'), '');
 });
 
 test('parseRepeat：毎月・毎週を読み、重複を除いて並べる（末日は最後）', () => {

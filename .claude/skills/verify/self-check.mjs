@@ -9,7 +9,9 @@ import { REPO_ROOT, SKILL_DIR } from './lib/app-root.mjs';
 
 const chore = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/chore-rule.test.mjs')];
 const shared = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/shared.test.mjs')];
-const screen = [path.join(SKILL_DIR, 'screen.mjs'), '--tabs-only'];
+const mealGas = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/meal.test.mjs')];
+const screen = [path.join(SKILL_DIR, 'screen.mjs'), '--only=4つのタブ'];
+const mealScreen = [path.join(SKILL_DIR, 'screen.mjs'), '--only=献立の確認'];
 // expect：出力の「✗／✖」の行に含まれるはずの文字（null なら、壊さずに成功すること）
 const CASES = [
   { name: '壊さないコピーは成功する', args: chore, expect: null },
@@ -19,6 +21,9 @@ const CASES = [
   { name: '一覧が空になる', args: screen, file: 'js/stock.js', from: 'const all = groupStock();', to: 'const all = [];', expect: '在庫：偽のデータが一覧に出ている' },
   { name: 'JavaScript のエラー', args: screen, file: 'js/app-key.js', from: '\ndrawAppKey();', to: '\ndrawAppKey();\nsetTimeout(()=>noSuchFunction());', expect: 'JavaScript のエラーがない' },
   { name: '差し替えから漏れた GAS への通信', args: screen, file: 'js/main.js', from: '\nrenderThumb();\n', to: "\nrenderThumb();\nfetch(GAS_URL + '?action=getAll').catch(()=>{});\n", expect: '差し替えから漏れた通信がない' },
+  { name: '献立の日がシートに届かない', args: mealScreen, file: 'js/meal.js', from: 'mealSet(m, {...extra, date, status:MEAL_PLANNED},', to: 'mealSet(m, {...extra, status:MEAL_PLANNED},', expect: '日を選ぶ：date と status が送られる' },
+  { name: '献立の取り消しが効かない', args: mealScreen, file: 'js/meal.js', from: '    Object.assign(x, prev);\n', to: '    return;\n', expect: '取り消す：確認待ちに戻り' },
+  { name: '献立の、ほかの端末の変更を上書きする', args: mealGas, file: 'gas/meal.js', from: 'throw new Error(MEAL_CONFLICT);', to: ';', expect: '2人が続けて押したとき' },
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'kurashilog-selfcheck-'));

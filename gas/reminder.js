@@ -154,10 +154,7 @@ function reminderAction(ss, data) {
     const now = new Date();
 
     if (data.action === "add") {
-      const input = reminderInput(ss, data, null, now);
-      const row = Object.assign({ id: Utilities.getUuid(), status: "", source: REMINDER_SOURCE_MANUAL, createdAt: now, updatedAt: now }, input);
-      receiptAppend(sheet, row);
-      return reminderOut(row);
+      return reminderAddRow(ss, sheet, data, now);
     }
 
     const found = t.rows.find(o => String(o.id) === String(data.id));
@@ -205,6 +202,22 @@ function reminderAction(ss, data) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// 手入力の行を1件足す（ロックは呼び出し側で取る）。献立の「買い物リストに入れる」（meal.js）からも使う
+// memo：渡せば、正規化せずにこのまま書く（「献立：」の「：」を半角にしないため）
+function reminderAddRow(ss, sheet, data, now, memo) {
+  const input = reminderInput(ss, data, null, now);
+  if (memo !== undefined) input.memo = memo;
+  const row = Object.assign({ id: Utilities.getUuid(), status: "", source: REMINDER_SOURCE_MANUAL, createdAt: now, updatedAt: now }, input);
+  receiptAppend(sheet, row);
+  return reminderOut(row);
+}
+
+// まだ終わっていない行か：くり返しなしは status が空のもの、くり返しは今日までに期限が来たもの（画面の todoIsOpen と同じ）
+function reminderIsOpen(o, now) {
+  if (String(o.status ?? "") !== "") return false;
+  return !normText(o.rule) || (o.nextDue instanceof Date && o.nextDue < new Date(choreDayStart(now).getTime() + 86400000));
 }
 
 // 1行のいくつかの列を書き換え、row（読んだ行のオブジェクト）にも反映する
@@ -500,13 +513,13 @@ function syncStockReminders(ss) {
   if (!names.length) return;
   const listFor = reminderStockListResolver(ss);
   names.forEach(name => {
-    const list = listFor(name);
+    const { list, memo } = listFor(name);
     if (!list) {
       Logger.log(`「${name}」を入れる買い物リストがありません（「${REMINDER_OTHER_LIST}」のリストを用意してください）。`);
       return;
     }
     receiptAppend(sheet, {
-      id: Utilities.getUuid(), listId: list.id, title: name, status: "", source: REMINDER_SOURCE_STOCK,
+      id: Utilities.getUuid(), listId: list.id, title: name, memo: memo, status: "", source: REMINDER_SOURCE_STOCK,
       stockItemName: name, createdAt: now, updatedAt: now,
     });
   });
@@ -526,6 +539,8 @@ function syncStockRemindersSafe(ss) {
 // 1. 「セール品目」の itemName が同じ行の baseShop（「/」区切りなら前から順に）
 // 2. 「レシート明細」で matchedStock がその品目の、いちばん新しいレシートの store
 // 3. 「その他・店未定」（なければ、店が空の買い物リスト）
+// 返す関数の戻り値：{ list（なければ null）, memo }。memo は、店が2つ以上あるリストのときだけ「店：〜」
+// （baseShop のうちそのリストにある店を「/」区切りで。なければ最後に買ったレシートの店）
 function reminderStockListResolver(ss) {
   const lists = reminderActiveLists(ss);
   const baseShops = {};
@@ -536,14 +551,25 @@ function reminderStockListResolver(ss) {
   let lastStore = null; // 品目名 → いちばん新しいレシートの店（使うときに初めて読む）
   const other = lists.find(l => String(l.kind) === "買い物" && normText(l.name) === REMINDER_OTHER_LIST)
     || lists.find(l => String(l.kind) === "買い物" && !normText(l.store)) || null;
-  return name => {
-    for (const shop of baseShops[name] || []) {
-      const list = reminderListForStore(lists, shop);
-      if (list) return list;
-    }
+  const lastStoreOf = name => {
     if (!lastStore) lastStore = receiptLastStores(ss);
-    return (lastStore[name] && reminderListForStore(lists, lastStore[name])) || other;
+    return lastStore[name] || "";
   };
+  return name => {
+    const shops = baseShops[name] || [];
+    const list = shops.map(shop => reminderListForStore(lists, shop)).find(Boolean)
+      || reminderListForStore(lists, lastStoreOf(name)) || other;
+    return { list: list, memo: list ? reminderStoreMemo(list, shops, () => lastStoreOf(name)) : "" };
+  };
+}
+
+// 在庫から作る行の memo（reminderStockListResolver の説明のとおり）。lastStore は、使うときだけ呼ぶ
+function reminderStoreMemo(list, shops, lastStore) {
+  const names = storeNames(list.store);
+  if (names.length < 2) return "";
+  const inList = shops.map(shop => names.find(n => storeKey(n) === storeKey(shop))).filter(Boolean);
+  const store = inList.length ? [...new Set(inList)].join("/") : normText(lastStore());
+  return store ? `店：${store}` : "";
 }
 
 // 品目名（matchedStock を正規化したもの）→ その品目が載ったいちばん新しいレシートの店

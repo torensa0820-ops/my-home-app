@@ -271,11 +271,12 @@ function todoShopHint(list){
   const parts = [];
   todoStoreCoupons(list).forEach(c=>{
     const r = parseRepeat(c.repeat);
-    if(!r){ parts.push({k:2, t:c.title}); return; }
+    const store = storePrefix(list.store, c.store); // 店が2つ以上あるリストだけ「（店名）：」
+    if(!r){ parts.push({k:2, t:store + c.title}); return; }
     const next = nextRepeatDate(c, r);
     const d = next ? daysFromToday(next) : null;
-    if(d === 0) parts.push({k:0, t:`今日 ${c.title}`});
-    else if(d === 1) parts.push({k:1, t:`明日 ${c.title}`});
+    if(d === 0) parts.push({k:0, t:`${store}今日 ${c.title}`});
+    else if(d === 1) parts.push({k:1, t:`${store}明日 ${c.title}`});
   });
   if(!parts.length) return '';
   parts.sort((a, b)=>a.k - b.k);
@@ -454,8 +455,10 @@ function todoReopen(i){ todoUndo(i, null, null); }
 // 「取り消す」の帯（タブバーの上に TODO_UNDO_MS のあいだ出す）
 const todoUndoBar = h('div', {id:'undo-bar', role:'status'});
 document.body.append(todoUndoBar);
-function showTodoUndo(text, onUndo){
+// cls：帯に付けるクラス。wrap＝長い文を省略せずに折り返す、warn＝目立たせる知らせ（献立で、材料の期限を過ぎる日を選んだときなど）
+function showTodoUndo(text, onUndo, cls = ''){
   clearTimeout(showTodoUndo._t);
+  todoUndoBar.className = cls;
   todoUndoBar.replaceChildren(h('span', {}, text), h('button', {type:'button', onclick:()=>{ hideTodoUndo(); onUndo(); }}, '取り消す'));
   todoUndoBar.classList.add('show');
   showTodoUndo._t = setTimeout(hideTodoUndo, TODO_UNDO_MS);

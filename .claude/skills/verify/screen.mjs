@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { APP_ROOT, OUTPUT_DIR } from './lib/app-root.mjs';
 import { launch, sleep } from './lib/browser.mjs';
-import { DUMMY_KEY, NOW, fakeRead } from './lib/fixtures.mjs';
+import { DUMMY_KEY, NOW, createBackend, meal } from './lib/fixtures.mjs';
 
 const ORIGIN = 'https://kurashilog.test'; // 実在しない場所。ファイルは route() が手元から返す
 const SIZE = { width: 390, height: 844 }; // iPhone の幅
@@ -35,8 +35,9 @@ const FAILURES = {
 };
 
 // 新しいページで画面を開く。mode：'ok' ＝偽のデータを返す ／ 'gas'・'html'・'network' ＝失敗させる（途中で変えられる）
-async function openApp(browser, mode) {
-  const app = { mode, reads: [], problems: [] };
+// backend：偽の GAS（lib/fixtures.mjs）。patch：起動時の返事（getAll）を変える関数
+async function openApp(browser, mode, { backend = createBackend(), patch = d => d } = {}) {
+  const app = { mode, reads: [], writes: [], problems: [], backend };
   const json = v => ({ type: 'application/json; charset=utf-8', body: JSON.stringify(v) });
   const route = ({ url, method, body }) => {
     if (url.origin === ORIGIN) {
@@ -54,12 +55,13 @@ async function openApp(browser, mode) {
     let p;
     try { p = JSON.parse(body); } catch { p = {}; }
     if (p.key !== DUMMY_KEY) app.problems.push('偽の合言葉が付いていない通信がありました');
-    const data = p.type === 'get' ? fakeRead(p) : undefined;
+    let data = p.type === 'get' ? backend.read(p) : app.mode === 'ok' ? backend.write(p) : null;
+    if (p.action === 'getAll') data = patch(data);
     if (data === undefined) {
       app.problems.push(`予定していない GAS への通信を止めました：type=${p.type} action=${p.action}`);
       return 'fail';
     }
-    app.reads.push(p.action);
+    if (p.type === 'get') app.reads.push(p.action); else app.writes.push(p);
     if (app.mode === 'ok') return json(data);
     if (app.mode === 'network') return 'fail';
     if (app.mode === 'html') return { type: 'text/html; charset=utf-8', body: FAILURES.html };
@@ -165,15 +167,25 @@ async function tabs(browser) {
 
   await openTab(app, 'todo');
   await checkTab(app, 'やること', 'todo', ['見本の家事', '期限切れ1件・今日1件', '見本の用事', '次は1/15（金）'], '3-todo.png');
+  await click(app, '#todo-panel .todo-cats .chip', '買う物');
+  await settle(app);
+  await checkTab(app, 'やること（買い物）', 'todo', ['みほんスーパー', 'みほんマート：見本100円引き'], '3-todo-shop.png');
+  const single = await app.page.eval(() => [...document.querySelectorAll('.todo-card')].find(c => c.textContent.includes('見本の買い物')).querySelector('.todo-card-hint').textContent);
+  check('やること（買い物）：店が1つのリストには店名が付かない', single === '見本100円引き', single);
+  await click(app, '#todo-panel .todo-cats .chip', '家のこと');
+  await settle(app);
   await click(app, '#todo-panel .todo-card', '見本の家事');
   await settle(app);
   await checkTab(app, 'やること（リストの中）', 'todo', ['見本の床そうじ', '今日', '見本のフィルター交換', '3日遅れ（1/6（水））', '見本のごみ出し', '1/13（水） 8:00', 'とても長い名前を付けた見本のやること'], '3-todo-list.png');
 
   await openTab(app, 'cal');
-  await checkTab(app, '予定', 'cal', ['2027年1月', '見本の旅行', '見本会', '見本記念日', '見本の書類を出す', '元日'], '4-cal.png');
+  await checkTab(app, '予定', 'cal', ['2027年1月', '見本の旅行', '見本会', '見本記念日', '見本の書類を出す', '元日', '献立の確認 2件'], '4-cal.png');
+  check('予定（月）：マス目には夕飯を出さない', !(await app.page.eval(() => document.getElementById('cal-month').innerText)).includes('夕飯'));
   await click(app, '#cal-panel .cal-cell.today');
   await settle(app);
-  await checkTab(app, '予定（週の一覧）', 'cal', ['名前が長くて週の一覧で折り返す見本の打ち合わせの予定', '13:00', '見本会', '見本の旅行（〜1/7）'], '4-cal-week.png');
+  await checkTab(app, '予定（週の一覧）', 'cal', ['名前が長くて週の一覧で折り返す見本の打ち合わせの予定', '13:00', '見本会', '見本の旅行（〜1/7）', '献立の確認 2件'], '4-cal-week.png');
+  await scrollToDay(app, '2027-01-10');
+  await shoot(app, '4-cal-week-meal.png');
 
   checkClean(app, '4つのタブ');
   const font = await app.page.eval(() => [...document.fonts].some(f => f.status === 'loaded'));
@@ -181,29 +193,239 @@ async function tabs(browser) {
   await app.page.close();
 }
 
+// ---------- 献立 ----------
+// 見えていなければスクロールしてから、selector に合って text を含む要素を押す
+async function tap(app, selector, text = '') {
+  const pos = await app.page.eval((sel, t) => {
+    const el = [...document.querySelectorAll(sel)].find(e => e.textContent.includes(t) && e.getClientRects().length && !e.disabled);
+    if (!el) return null;
+    const r0 = el.getBoundingClientRect();
+    const hit = r => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && el.contains(e); };
+    if (!hit(r0)) el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    return hit(r) ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+  }, selector, text);
+  if (!pos) { check(`押せる：${selector}「${text}」`, false, '見つからないか、ほかの物に隠れています'); return; }
+  await app.page.clickAt(pos);
+  await sleep(450); // シートの開け閉めの動き
+}
+const scrollToDay = (app, k) => app.page.eval(k => { const s = document.querySelector('.cal-wscroll'); s.scrollTop = document.querySelector(`.cal-wrow[data-k="${k}"]`).offsetTop; }, k);
+const dayText = (app, k) => app.page.eval(k => document.querySelector(`.cal-wrow[data-k="${k}"] .cal-witems`).innerText, k);
+const hasDay = (app, k, text, on = true) => app.page.waitFor((k, t, on) => document.querySelector(`.cal-wrow[data-k="${k}"] .cal-witems`).innerText.includes(t) === on, [k, text, on], 3000);
+const banner = app => app.page.eval(() => document.querySelector('.cal-wbanner').innerText);
+const shownText = (app, sel, text) => app.page.waitFor((s, t) => [...document.querySelectorAll(s)].some(e => e.innerText.includes(t)), [sel, text], 4000);
+const undoText = app => app.page.eval(() => { const b = document.getElementById('undo-bar'); return b.classList.contains('show') ? b.innerText : ''; });
+const mealRow = (app, title) => app.backend.rows('献立').filter(r => r.title === title);
+const fill = (app, sel, value) => app.page.eval((s, v) => { const e = document.querySelector(s); e.value = v; ['input', 'change'].forEach(t => e.dispatchEvent(new Event(t, { bubbles: true }))); }, sel, value);
+const settled = app => app.page.waitFor(() => !meal.ops, [], 5000);
+// 予定タブの週の一覧を開いたところまで進める
+async function openWeek(browser, meals, rules = []) {
+  const app = await openApp(browser, 'ok', { backend: createBackend({ meals, rules }) });
+  await app.page.waitFor(() => document.readyState === 'complete', [], 20000);
+  await openTab(app, 'cal');
+  await click(app, '#cal-panel .cal-cell.today');
+  await settle(app);
+  await scrollToDay(app, '2027-01-08');
+  return app;
+}
+const nabe = o => meal('m1', '見本鍋', { ingredients: '見本白菜,見本肉', missing: '見本豆腐', confidence: '高', reason: '見本の理由', ...o });
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const wrote = (w, o) => !!w && Object.entries(o).every(([k, v]) => w[k] === v);
+
+async function mealReview(browser) {
+  const app = await openWeek(browser, [nabe()]);
+  check('献立の確認：週の一覧の上に件数が出る', (await banner(app)).includes('献立の確認 1件'), await banner(app));
+  await tap(app, '.cal-wbanner button');
+  const chips = await app.page.eval(() => {
+    const box = document.querySelector('.meal-days').getBoundingClientRect();
+    return [...document.querySelectorAll('.meal-day')].map(e => { const r = e.getBoundingClientRect(); return { k: e.dataset.k, text: e.innerText, seen: r.left >= box.left - 1 && r.right <= box.right + 1 }; });
+  });
+  check('献立の確認：日のチップが昨日から6日先まで出る', eq(chips.map(c => c.k), [8, 9, 10, 11, 12, 13, 14, 15].map(d => `2027-01-${String(d).padStart(2, '0')}`)), JSON.stringify(chips.map(c => c.k)));
+  check('献立の確認：最初は今日が見える', chips[1]?.seen && !chips[0].seen);
+  check('献立の確認：チップにその日の予定が出る', chips[1]?.text.includes('見本会'), chips[1]?.text);
+  check('献立の確認：名前・材料・理由・確度が出る', await app.page.eval(() => ['見本鍋', '見本白菜、見本肉', '見本の理由', '確度 高', '見本豆腐'].every(t => document.getElementById('tm-body').innerText.includes(t))));
+  await shoot(app, '6-meal-review.png');
+
+  await tap(app, '.meal-day[data-k="2027-01-11"]');
+  check('日を選ぶ：週の一覧にすぐ出る', await hasDay(app, '2027-01-11', '夕飯：見本鍋'), await dayText(app, '2027-01-11'));
+  await settled(app);
+  check('日を選ぶ：date と status が送られる', app.writes.length === 1 && wrote(app.writes[0], { type: 'meal', action: 'edit', id: 'm1', date: '2027-01-11', status: '予定' }), JSON.stringify(app.writes));
+  check('日を選ぶ：「献立の確認」が消える', !(await banner(app)) && !(await app.page.eval(() => document.getElementById('tm-backdrop').classList.contains('show'))));
+  check('日を選ぶ：期限がなければ知らせない', !(await undoText(app)).includes('過ぎる'), await undoText(app));
+  check('日を選ぶ：「取り消す」の帯の文が途中で切れない', await app.page.eval(() => { const s = document.querySelector('#undo-bar span'); return s.scrollWidth <= s.clientWidth; }), await undoText(app));
+  await shoot(app, '6-meal-undo.png');
+
+  await tap(app, '#undo-bar button');
+  await settled(app);
+  check('取り消す：確認待ちに戻り、夕飯が消える', await hasDay(app, '2027-01-11', '夕飯：', false) && (await banner(app)).includes('献立の確認 1件') && eq([mealRow(app, '見本鍋')[0].status, mealRow(app, '見本鍋')[0].date], ['', '']), JSON.stringify(mealRow(app, '見本鍋')));
+
+  await tap(app, '.cal-wbanner button');
+  await tap(app, '.meal-day[data-k="2027-01-08"]');
+  await settled(app);
+  check('昨日を選ぶ：昨日の夕飯として入る', await hasDay(app, '2027-01-08', '夕飯：見本鍋') && mealRow(app, '見本鍋')[0].date === '2027-01-08');
+  checkClean(app, '献立の確認');
+  await app.page.close();
+}
+
+async function mealWrong(browser) {
+  const app = await openWeek(browser, [nabe(), meal('m2', '見本丼'), meal('m3', '見本汁', { useBy: '2027-01-10' })], [{ id: 'r1', kind: '見本', content: '見本の決まり', status: '候補', updatedAt: '' }]);
+  check('献立の確認：決まりの候補も数える', (await banner(app)).includes('献立の確認 4件'), await banner(app));
+  await tap(app, '.cal-wbanner button');
+  await tap(app, '.import-info .row-action', '違う');
+  await shoot(app, '6-meal-wrong.png');
+  await tap(app, '.meal-wrong .chip', '間食');
+  await settled(app);
+  check('違う：理由が note に入る', wrote(app.writes.at(-1), { id: 'm1', status: '違う', note: '間食' }), JSON.stringify(app.writes));
+  check('違う：週の一覧に出ない', !(await app.page.eval(() => document.querySelector('.cal-wlist').innerText)).includes('見本鍋'));
+
+  await tap(app, '.import-info .row-action', '直す');
+  await fill(app, '#tm-body textarea', '見本丼（大盛り）');
+  await shoot(app, '6-meal-fix.png');
+  await tap(app, '#tm-body .meal-actions button', 'あとで決める');
+  await settled(app);
+  const fixed = mealRow(app, '見本丼(大盛り)')[0]; // 保存時に NFKC でそろえる
+  check('直す：直した名前で、日が未定の予定になる', fixed?.id === 'm2' && fixed.status === '予定' && fixed.date === '', JSON.stringify(app.writes.at(-1)));
+
+  await tap(app, '.meal-day[data-k="2027-01-11"]');
+  await settled(app);
+  check('期限を過ぎる日：入れたうえで知らせる', await hasDay(app, '2027-01-11', '夕飯：見本汁') && (await undoText(app)).includes('期限（1/10）を過ぎる日です'), await undoText(app));
+  check('期限を過ぎる日：週の一覧でも分かる', await hasDay(app, '2027-01-11', '期限 1/10 を過ぎています') && await app.page.eval(() => !!document.querySelector('.cal-wrow[data-k="2027-01-11"] .meal.over')));
+  await shoot(app, '6-meal-over.png');
+  await tap(app, '#undo-bar button');
+  await settled(app);
+  await tap(app, '.meal-day[data-k="2027-01-10"]');
+  await settled(app);
+  check('期限の当日：知らせない', await hasDay(app, '2027-01-10', '夕飯：見本汁') && !(await undoText(app)).includes('過ぎる') && !(await dayText(app, '2027-01-10')).includes('過ぎ'), await undoText(app));
+
+  await tap(app, '.import-info .row-action', '今後もこうする');
+  await settled(app);
+  check('決まり：「今後もこうする」で有効になる', app.backend.rows('献立の決まり')[0].status === '' && !(await banner(app)), JSON.stringify(app.writes.at(-1)));
+  checkClean(app, '献立の「違う」・期限・決まり');
+  await app.page.close();
+}
+
+async function mealWeek(browser) {
+  const app = await openWeek(browser, [nabe({ status: '予定', date: '2027-01-12' })]);
+  const collapsed = await dayText(app, '2027-01-12');
+  check('予定が4件の日：たたんでも夕飯が見える', ['重なる見本1', '重なる見本2', 'ほか2件', '夕飯：見本鍋'].every(t => collapsed.includes(t)) && !collapsed.includes('重なる見本3'), collapsed);
+  const adds = await app.page.eval(() => [...document.querySelectorAll('.meal-add')].map(e => e.closest('.cal-wrow').dataset.k));
+  check('「＋ 夕飯」：今日から7日先までの、決まっていない日だけに出る', eq(adds, [9, 10, 11, 13, 14, 15, 16].map(d => `2027-01-${String(d).padStart(2, '0')}`)), adds.join());
+
+  // 買い物リストに入れる（夕飯はたたんだままでも、タップで編集シートが開く）
+  await tap(app, '.cal-wrow[data-k="2027-01-12"] .meal');
+  check('夕飯のタップ：編集シートが開く', await shownText(app, '#tm-title', '夕飯を編集'));
+  await shoot(app, '7-meal-edit.png');
+  await tap(app, '.meal-missing .row-action', '買い物リストに入れる');
+  check('買い物リスト：選ぶまでは入れない', !app.writes.length && await shownText(app, '#toast', '入れる買い物リストを選んでください'));
+  await fill(app, '.meal-list', 'l4');
+  await tap(app, '.meal-missing .row-action', '買い物リストに入れる');
+  await settled(app);
+  const tofu = () => app.backend.rows('リマインダー').filter(r => r.title === '見本豆腐');
+  check('買い物リスト：選んだリストに1件足され、「足りないかも」から消える', tofu().length === 1 && tofu()[0].listId === 'l4' && tofu()[0].memo === '献立：見本鍋 1/12\n店：みほんマート/みほん商店'
+    && !mealRow(app, '見本鍋')[0].missing && await app.page.waitFor(() => !document.querySelector('.meal-missing').innerText, [], 3000), JSON.stringify(tofu()));
+  check('買い物リスト：やることタブの一覧にも入る', await app.page.eval(() => todo.items.filter(i => i.title === '見本豆腐').length === 1));
+
+  // もう1回分
+  await tap(app, '#tm-body button', 'もう1回分を残す');
+  await settled(app);
+  const copies = mealRow(app, '見本鍋');
+  check('もう1回分：日が未定の同じ献立が1件増える', copies.length === 2 && copies[1].date === '' && copies[1].status === '予定' && copies[1].ingredients === copies[0].ingredients, JSON.stringify(copies));
+  await tap(app, '#tm-close');
+  await scrollToDay(app, '2027-01-12');
+  await tap(app, '.cal-wrow[data-k="2027-01-14"] .meal-add');
+  await shoot(app, '7-meal-add.png');
+  await tap(app, '#tm-body .tm-row', '見本鍋');
+  await settled(app);
+  check('「＋ 夕飯」：日が未定の献立から選べる', await hasDay(app, '2027-01-14', '夕飯：見本鍋') && mealRow(app, '見本鍋')[1].date === '2027-01-14');
+
+  // 手入力（HTML として読まれない）
+  const name = '<b>見本カレー</b>';
+  await tap(app, '.cal-wrow[data-k="2027-01-13"] .meal-add');
+  await fill(app, '.meal-new input', name);
+  await tap(app, '.meal-new button');
+  await settled(app);
+  check('手入力：新しい献立が足され、文字のまま出る', await hasDay(app, '2027-01-13', `夕飯：${name}`) && mealRow(app, name)[0]?.source === '手入力', await dayText(app, '2027-01-13'));
+
+  // 編集：1日に2つ入れる
+  await tap(app, '.cal-wrow[data-k="2027-01-13"] .meal');
+  await fill(app, '.meal-date input', '2027-01-14');
+  await tap(app, '#tm-foot button', '保存');
+  await settled(app);
+  check('編集：日を変えられる・1日に2つ入る', await hasDay(app, '2027-01-14', name) && await hasDay(app, '2027-01-14', '見本鍋') && await hasDay(app, '2027-01-13', '＋ 夕飯'), await dayText(app, '2027-01-14'));
+
+  // ほかの端末で変わっていたら、上書きせずに今の内容を出す
+  const other = app.backend.rows('献立').find(r => r.title === name);
+  app.backend.write({ type: 'meal', action: 'edit', key: DUMMY_KEY, id: other.id, was: { ...other }, date: '2027-01-15' });
+  await tap(app, '.cal-wrow[data-k="2027-01-14"] .meal', '見本カレー');
+  await fill(app, '.meal-date input', '2027-01-13');
+  await tap(app, '#tm-foot button', '保存');
+  check('2人が続けて変えたとき：上書きせず、最新の内容になる', await shownText(app, '#toast', 'ほかの端末で変更されています') && await hasDay(app, '2027-01-15', name) && mealRow(app, name)[0].date === '2027-01-15', await dayText(app, '2027-01-15'));
+  checkClean(app, '週の一覧の夕飯');
+  await app.page.close();
+}
+
+async function mealList(browser) {
+  const app = await openWeek(browser, [nabe({ missing: '見本スポンジ,見本ねぎ' })]);
+  await tap(app, '.cal-wbanner button');
+  await fill(app, '.meal-list', 'l3');
+  await tap(app, '.meal-missing .row-action', '買い物リストに入れる');
+  check('買い物リスト：同じ名前のまだの品目があれば足さず、知らせる', await shownText(app, '#toast', 'すでに入っています') && app.backend.rows('リマインダー').filter(r => r.title === '見本スポンジ').length === 1 && mealRow(app, '見本鍋')[0].missing === '見本ねぎ');
+  await tap(app, '.meal-missing .row-action', '家にある');
+  await settled(app);
+  check('家にある：「足りないかも」から外れ、買い物リストには入らない', !mealRow(app, '見本鍋')[0].missing && !app.backend.rows('リマインダー').some(r => r.title === '見本ねぎ'));
+  // 送れなかったときは元に戻る
+  app.mode = 'network';
+  await tap(app, '.meal-day[data-k="2027-01-11"]');
+  check('送れなかったとき：確認待ちに戻り、理由が出る', await shownText(app, '#toast', '通信エラー') && await hasDay(app, '2027-01-11', '夕飯：', false) && (await banner(app)).includes('献立の確認 1件'));
+  check('買い物リストへの追加：JavaScript のエラーがない', !app.page.errors.length, app.page.errors.join('\n    '));
+  await app.page.close();
+}
+
+// 献立のデータがないとき（献立を知らない古い GAS・シートがまだない・シートが空）も、4つのタブが今までどおり開く
+const EMPTY_CASES = [
+  ['返事に献立がない', { patch: ({ meals, ...d }) => d }, 0],
+  ['献立のシートがまだない', { backend: createBackend({ meals: null }) }, 0],
+  ['献立のシートが空', { backend: createBackend({ meals: [], rules: [] }) }, 8],
+];
+async function mealEmpty(browser, name, opts, adds) {
+  const app = await openApp(browser, 'ok', opts);
+  await expectTexts(app, `${name}：在庫が開く`, 'stock', ['見本クラッカー']);
+  for (const [tab, text] of [['coupon', '見本100円引き'], ['todo', '見本の家事'], ['cal', '見本の旅行']]) {
+    await openTab(app, tab);
+    await expectTexts(app, `${name}：${tab} が開く`, tab, [text]);
+    await checkLayout(app, `${name}：${tab}`, tab);
+  }
+  await click(app, '#cal-panel .cal-cell.today');
+  await settle(app);
+  const n = await app.page.eval(() => [document.querySelectorAll('.meal-add').length, document.querySelectorAll('.import-banner.meal').length]);
+  check(`${name}：「献立の確認」は出ない・「＋ 夕飯」は${adds}日`, eq(n, [adds, 0]), n.join());
+  check(`${name}：起動時の通信は増えていない`, app.reads.filter(a => a === 'getAll').length === 1 && !app.reads.includes('getMeals'), app.reads.join());
+  checkClean(app, name);
+  await app.page.close();
+}
+
 // ---------- 取得に失敗したとき ----------
 const RETRY = 'もう一度読み込む';
-async function failures(browser) {
+const FAIL_CASES = [
+  ['在庫', 'stock', '読み込みに失敗しました', '見本クラッカー'],
+  ['クーポン', 'coupon', '読み込みに失敗しました', '見本100円引き'],
+  ['やること', 'todo', '読み込みに失敗しました', '見本の家事'],
+  ['予定', 'cal', '予定を読めませんでした', '見本の旅行'],
+];
+// 失敗を出すまで再試行を待つので、タブごとに別の場面にして同時に進める
+async function failures(browser, name, tab, message, item) {
   const app = await openApp(browser, 'gas');
-  const cases = [
-    ['在庫', 'stock', '読み込みに失敗しました', '見本クラッカー'],
-    ['クーポン', 'coupon', '読み込みに失敗しました', '見本100円引き'],
-    ['やること', 'todo', '読み込みに失敗しました', '見本の家事'],
-    ['予定', 'cal', '予定を読めませんでした', '見本の旅行'],
-  ];
-  for (const [name, tab, message, item] of cases) {
-    app.mode = 'gas';
-    if (tab !== 'stock') await openTab(app, tab);
-    // 画面は 1.5秒・3秒 待って再試行してから失敗を出すので、長めに待つ
-    await expectTexts(app, `${name}：取得の失敗の理由とボタンが出る`, tab, [message, '確認用のエラーです', RETRY], 15000);
-    if (tab === 'stock') await shoot(app, '5-error.png');
-    app.mode = 'ok';
-    const before = app.reads.length;
-    const clicked = await click(app, `#${tab}-panel button`, RETRY);
-    const shown = clicked && await app.page.waitFor(hasTexts, [tab, [item]], 10000);
-    check(`${name}：「${RETRY}」で一覧が出る`, shown && app.reads.length > before, clicked ? `「${item}」が出ませんでした` : 'ボタンがありません');
-  }
-  checkClean(app, '取得の失敗');
+  await app.page.waitFor(() => document.readyState === 'complete', [], 20000); // 読み込みの前にタブを押さない
+  if (tab !== 'stock') await openTab(app, tab);
+  // 画面は 1.5秒・3秒 待って再試行してから失敗を出すので、長めに待つ
+  await expectTexts(app, `${name}：取得の失敗の理由とボタンが出る`, tab, [message, '確認用のエラーです', RETRY], 15000);
+  if (tab === 'stock') await shoot(app, '5-error.png');
+  app.mode = 'ok';
+  const before = app.reads.length;
+  const clicked = await click(app, `#${tab}-panel button`, RETRY);
+  const shown = clicked && await app.page.waitFor(hasTexts, [tab, [item]], 10000);
+  check(`${name}：「${RETRY}」で一覧が出る`, shown && app.reads.length > before, clicked ? `「${item}」が出ませんでした` : 'ボタンがありません');
+  checkClean(app, `${name}：取得の失敗`);
   await app.page.close();
 }
 async function failureReason(browser, mode, name, reason) {
@@ -215,13 +437,20 @@ async function failureReason(browser, mode, name, reason) {
 
 fs.rmSync(OUTPUT_DIR, { recursive: true, force: true }); // 前回の画像を残さない（古い画像を見て判断しないように）
 fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-// 場面ごとに別のページ（保存領域も別）で動かすので、同時に進めてよい。--tabs-only なら4つのタブだけ
+// 場面ごとに別のページ（保存領域も別）で動かすので、同時に進めてよい。--only=名前 なら、その場面だけ（名前は下の1つ目）
+const only = process.argv.find(a => a.startsWith('--only='))?.slice(7);
 const scenes = [
   ['4つのタブ', tabs],
-  ['取得の失敗', failures],
+  ['献立の確認', mealReview],
+  ['献立の「違う」・期限・決まり', mealWrong],
+  ['週の一覧の夕飯', mealWeek],
+  ['足りない具材', mealList],
+  ...EMPTY_CASES.map(([name, opts, adds]) => [name, b => mealEmpty(b, name, opts, adds)]),
+  ...FAIL_CASES.map(([name, ...rest]) => [`${name}：取得の失敗`, b => failures(b, name, ...rest)]),
   ['通信エラー', b => failureReason(b, 'network', '通信エラー', '通信エラー')],
   ['エラーのページ', b => failureReason(b, 'html', 'GAS がエラーのページを返したとき', '確認用のエラーページ')],
-].slice(0, process.argv.includes('--tabs-only') ? 1 : undefined);
+].filter(([name]) => !only || name === only);
+if (!scenes.length) throw new Error(`「${only}」という場面はありません`);
 let browser;
 try {
   browser = await launch();

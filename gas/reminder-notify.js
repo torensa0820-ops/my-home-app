@@ -160,14 +160,10 @@ function notifyShoppingIfDue(ss, now) {
 }
 
 // 買い物の通知のペイロード（品目のあるリストがなければ空の配列）
-// まだ終わっていない品目：くり返しなしは status が空のもの、くり返しは今日までに期限が来たもの
+// 品目は、まだ終わっていないもの（reminderIsOpen）
 function buildShoppingPayloads(ss, now) {
   const lists = reminderActiveLists(ss).filter(l => String(l.kind) === "買い物");
-  const tomorrow = new Date(choreDayStart(now).getTime() + 86400000);
-  const items = receiptRead(ss.getSheetByName(SHEET_REMINDER)).rows.filter(o => {
-    if (String(o.status ?? "") !== "" || !normText(o.title)) return false;
-    return !normText(o.rule) || (o.nextDue instanceof Date && o.nextDue < tomorrow);
-  });
+  const items = receiptRead(ss.getSheetByName(SHEET_REMINDER)).rows.filter(o => normText(o.title) && reminderIsOpen(o, now));
   const byList = {};
   items.forEach(o => { (byList[String(o.listId)] = byList[String(o.listId)] || []).push(o); });
   const targets = lists.filter(l => (byList[String(l.id)] || []).length);
@@ -223,6 +219,7 @@ function shopItemMarks(o, sale, stock) {
 }
 
 // その店のクーポン（使える期間内。くり返しのないもの）と、通知の日から REMINDER_SHOP_DAYS 日のくり返しの日
+// 店が2つ以上あるリストでは、題名の前に「（店名）：」を付ける（storePrefix）
 // coupons：「・お買物券 500円値引（〜4/10まで）」、days：「・ふくちゃんデー 会員10%OFF：11/9（月）・11/19（木）」
 function shopCouponLines(list, coupons, today) {
   const aliases = storeAliases(list.store);
@@ -233,7 +230,7 @@ function shopCouponLines(list, coupons, today) {
     const from = normDate(o.validFrom);
     const until = normDate(o.validUntil);
     if ((until && until < today) || (from && from > last)) return;
-    const title = saleOneLine(o.title);
+    const title = storePrefix(list.store, o.store) + saleOneLine(o.title);
     const repeat = parseRepeat(o.repeat);
     if (!repeat) {
       out.coupons.push(`・${title}（${couponPeriod(from, until)}）`);

@@ -54,6 +54,25 @@ function storeAliases(store) {
   return String(store ?? '').split(/[,，、]/).map(storeKey).filter(Boolean);
 }
 
+// リストの store に書いてある店の名前（書いてある順。storeKey が同じものは最初の1つだけ）
+// 2つ以上あれば「いくつかの店をまとめたリスト」として、クーポンや品目に店名を付ける（DAISO,ダイソー のような別名も2つと数える）
+function storeNames(store) {
+  var seen = {};
+  return splitTags(store).filter(function (name) {
+    var key = storeKey(name);
+    if (!key || seen[key]) return false;
+    seen[key] = true;
+    return true;
+  });
+}
+
+// いくつかの店をまとめたリストで、クーポン・特売日の前に付ける「（店名）：」。店が1つのリストと、リストにない店は ''
+function storePrefix(store, name) {
+  var names = storeNames(store);
+  var found = names.find(function (n) { return storeKey(n) === storeKey(name); });
+  return names.length > 1 && found ? found + '：' : '';
+}
+
 // ---- クーポンのくり返し（repeat 列）----
 // monthly:9,19,29 … 毎月その日（-1 は末日。その月にない日は飛ばす）
 // weekly:0,6      … 毎週その曜日（0=日〜6=土）

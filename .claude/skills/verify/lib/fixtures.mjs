@@ -1,6 +1,8 @@
 // 画面の確認に使う偽のデータ。公開リポジトリなので、品名・店名・予定はすべて架空のもの（実際の在庫や予定を写さない）
 // 形は GAS の READ_ACTIONS（gas/main.js）の返り値に合わせる。GAS の返す形を変えたら、ここも直す
 
+import { createFakeGas } from './fake-gas.mjs';
+
 // 確認中の「今」。結果が日によって変わらないように固定する（2027年1月は6週にかかる月で、9日は第2土曜）
 export const NOW = '2027-01-09T10:00:00+09:00';
 export const DUMMY_KEY = 'verify-dummy-key'; // 偽の合言葉（本物ではない）
@@ -41,6 +43,7 @@ const reminders = {
     list('l1', '見本の家事', '家事', 'k1', 1, { color: '#9DCBA4' }),
     list('l2', '見本の用事', '家事', 'k1', 2),
     list('l3', '見本の買い物', '買い物', 'k2', 1, { store: 'みほんマート' }),
+    list('l4', 'みほんスーパー', '買い物', 'k2', 2, { store: 'みほんマート,みほん商店' }),
   ],
   items: [
     todo('t1', 'l1', '見本の床そうじ', { rule: rule({ type: 'weekly', interval: 1, weekdays: [6] }), cycle: '毎週 土曜', nextDue: jst('2027-01-09') }),
@@ -66,11 +69,44 @@ const events = [
   event('e3', '見本記念日', '2027-01-09', '2027-01-09', { colorId: '5', labelId: 'b2', labelName: '見本ラベルB' }),
   event('e4', '名前が長くて週の一覧で折り返す見本の打ち合わせの予定', '2027-01-08T18:30', '2027-01-08T20:00'),
   event('e5', '月末の見本', '2027-01-31', '2027-01-31'),
+  ...[1, 2, 3, 4].map(n => event(`f${n}`, `重なる見本${n}`, `2027-01-12T1${n}:00`, `2027-01-12T1${n}:30`)), // 「ほか n件」になる日
 ];
 const holidays = [{ date: '2027-01-01', name: '元日', holiday: true }, { date: '2027-01-11', name: '成人の日', holiday: true }];
 
+// 献立。id 以外は、足りない列を空で補う
+export const meal = (id, title, o = {}) => ({
+  id, date: '', title, status: '', ingredients: '', missing: '', receiptIds: '', useBy: '', confidence: '', reason: '', source: 'レシート', note: '', createdAt: '', updatedAt: '', ...o,
+});
+const MEALS = [
+  meal('m1', '見本鍋', { ingredients: '見本白菜,見本肉', missing: '見本豆腐', confidence: '高', reason: '見本白菜と見本肉をいっしょに買っているため', useBy: '2027-01-13' }),
+  meal('m2', '見本の煮物', { status: '予定', date: '2027-01-12' }),
+  meal('m3', '名前が長くて折り返すかを確かめる見本の炊き込みごはんと見本の汁物', { status: '予定', date: '2027-01-10', useBy: '2027-01-09' }),
+];
+const RULES = [{ id: 'r1', kind: '見本', content: '見本の決まりの内容', status: '候補', source: '', createdAt: '', updatedAt: '' }];
+
+// 書き込みの確認に使う偽の GAS。献立と買い物リストへの追加は、gas/ のコードをそのまま動かして返す（シートはメモリの中）
+export function createBackend({ meals = MEALS, rules = RULES } = {}) {
+  const gas = createFakeGas({ now: NOW, key: DUMMY_KEY, sheets: { 在庫: stock, リマインダーリスト: reminders.lists } });
+  const date = i => (i.nextDue ? { ...i, nextDue: new Date(i.nextDue) } : i);
+  gas.put('リマインダー', reminders.items.map(date), ['source', 'notifiedFor', 'updatedAt']);
+  if (meals) { gas.put('献立', meals, Object.keys(meal(''))); gas.put('献立の決まり', rules, Object.keys(RULES[0])); }
+  return {
+    rows: name => gas.rows(name),
+    read(p) {
+      if (p.action === 'getMeals') return gas.post({ type: 'get', action: 'getMeals' });
+      const added = gas.rows('リマインダー').filter(r => !reminders.items.some(i => i.id === r.id));
+      const withAdded = d => ({ ...d, items: [...d.items, ...added] });
+      const d = fakeRead(p);
+      if (p.action === 'getReminders') return withAdded(d);
+      if (p.action === 'getAll') return { ...d, reminders: withAdded(d.reminders), meals: gas.post({ type: 'get', action: 'getMeals' }) };
+      return d;
+    },
+    write: p => (['meal', 'mealRule'].includes(p.type) ? gas.post(p) : undefined),
+  };
+}
+
 // 取得（type:'get'）への偽の返事。知らない action なら undefined
-export function fakeRead(p) {
+function fakeRead(p) {
   const inRange = (from, to) => from.slice(0, 10) <= p.to && to.slice(0, 10) >= p.from;
   switch (p.action) {
     case 'getAll': return { stock, reminders, coupons, calendarLabels, stockImports: {

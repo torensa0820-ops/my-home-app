@@ -3,7 +3,7 @@
 //   doPost … データの取得（type が get。action で種類を指定）と書き込み（type と action で種類を指定）
 //   doGet  … データは返さない。合言葉を送らない古い画面に、再読み込みの案内だけを返す
 // 合言葉の確認は auth.js
-// 各処理は stock.js / receipt.js / tags.js / reminder.js / calendar.js にある
+// 各処理は stock.js / receipt.js / tags.js / reminder.js / calendar.js / meal.js にある
 // =========================================================
 
 // 今の画面は取得も doPost に送る（合言葉を URL に残さないため）
@@ -21,6 +21,7 @@ const READ_ACTIONS = {
     stockImports: getStockImports(),
     coupons: getCoupons(),
     calendarLabels: getCalendarLabels(),
+    meals: getMealsSafe(),
   }),
   getCalendar: p => getCalendar(p), // 予定（共有カレンダー）：from〜to の予定と祝日
   getStock: () => getStockRows(),
@@ -29,6 +30,7 @@ const READ_ACTIONS = {
   getReceiptDetail: p => getReceiptDetail(p),
   getStockImports: () => getStockImports(),
   getCoupons: () => getCoupons(),
+  getMeals: () => getMeals(),
 };
 // 失敗の理由をそのまま画面に出す取得。ほかの取得の失敗は、画面が再試行する
 const READ_ERROR_AS_JSON = ["getCalendar", "getReceiptDetail"];
@@ -79,6 +81,10 @@ function doPost(e) {
       return jsonOutput({ status: "success", event: calendarAction(ss, data) });
     } else if (data.type === "calendarLabel") {
       return jsonOutput({ status: "success", label: calendarLabelAction(ss, data) });
+    } else if (data.type === "meal") {
+      return jsonOutput(Object.assign({ status: "success" }, mealAction(ss, data)));
+    } else if (data.type === "mealRule") {
+      return jsonOutput({ status: "success", rule: mealRuleAction(ss, data) });
     } else if (data.type === "tag") {
       return jsonOutput({ status: "success", count: manageTags(ss, data) });
     } else {

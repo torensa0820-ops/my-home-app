@@ -582,6 +582,45 @@ textarea.autogrow{resize:none;overflow-y:hidden;}
 .cal-wcheck::before{content:"";width:18px;height:18px;border-radius:50%;border:2px solid var(--chore);}
 .cal-wit.late .cal-wcheck::before{border-color:var(--danger);}
 .cal-wmore{flex-shrink:0;height:21px;line-height:21px;padding-left:9px;font-size:12px;font-weight:700;color:var(--muted);}
+/* 夕飯（js/meal.js）。予定（色の帯・線）・やること（右端の丸）と見分けられるよう、緑の角丸にする。「＋ 夕飯」は控えめに点線 */
+.cal-wit.meal{align-self:flex-start;flex-wrap:wrap;gap:0 6px;max-width:100%;padding:1px 9px;border-radius:9px;background:var(--stock-dim);color:var(--stock);font-weight:700;line-height:19px;}
+.cal-wit.meal span{min-width:0;overflow-wrap:anywhere;}
+.cal-wit.meal small{font-size:11px;}
+.cal-wit.meal.over{background:var(--danger-dim);color:var(--danger);}
+.cal-wit.meal-add{align-self:flex-start;padding:0 9px;border:1px dashed var(--border);border-radius:9px;background:none;color:var(--muted);font-size:12px;line-height:19px;}
+.import-banner.meal{flex-shrink:0;width:auto;margin:0 8px 8px;padding:9px 14px;background:var(--stock-dim);}
+.cal-wbanner{display:flex;flex-direction:column;flex-shrink:0;}
+#undo-bar.warn{border-color:var(--danger);}
+#undo-bar.wrap span{white-space:normal;overflow-wrap:anywhere;}
+#undo-bar.warn span{color:var(--danger);}
+/* 献立の確認・夕飯の編集 */
+.meal-conf{flex-shrink:0;align-self:flex-start;padding:2px 8px;border-radius:999px;background:var(--bg);color:var(--muted);font-size:11px;}
+.meal-days{position:relative;display:flex;gap:8px;margin:10px -14px 0;padding:0 14px;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
+.meal-days::-webkit-scrollbar{display:none;}
+.field .meal-days{margin:0;padding:0;}
+.meal-day{flex-shrink:0;width:124px;min-height:74px;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:8px 9px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);text-align:left;}
+.meal-day:active{background:var(--stock-dim);}
+.meal-day.today{border-color:var(--cal);}
+.meal-day b{font-size:13px;white-space:nowrap;}
+.meal-day span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.4;color:var(--muted);}
+.meal-day .dinner{color:var(--stock);font-weight:700;}
+.meal-day i{display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;vertical-align:1px;}
+.meal-actions{display:flex;gap:8px;margin-top:10px;}
+.meal-actions .row-action{flex:1;padding:10px 4px;}
+.meal-wrong{margin-top:10px;}
+.meal-wrong .chips{margin-top:6px;}
+.meal-wrong .chip{background:var(--surface);color:var(--text);}
+.meal-missing:not(:empty){margin-top:10px;padding:10px 0 2px;border-top:1px solid var(--border);}
+.meal-missing-head{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700;color:var(--chore);}
+.meal-missing-head span{flex-shrink:0;}
+.meal-missing-head select{flex:1;min-width:0;padding-top:7px;padding-bottom:7px;}
+.meal-missing-row{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:14px;}
+.meal-missing-row span{flex:1;min-width:0;overflow-wrap:anywhere;}
+.meal-missing-row .row-action{padding:8px 9px;font-size:12px;}
+.meal-date{margin-top:8px;}
+.sheet .tm-note.warn,.tm-row .count.warn{color:var(--danger);}
+.meal-fix{margin-bottom:8px;}
+.meal-new{padding:0;border:none;background:none;}
 /* 予定の追加・編集シート */
 .cal-labels{margin-bottom:0 !important;}
 .cal-label-chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);}
