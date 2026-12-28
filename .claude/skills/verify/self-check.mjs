@@ -10,6 +10,7 @@ import { REPO_ROOT, SKILL_DIR } from './lib/app-root.mjs';
 const chore = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/chore-rule.test.mjs')];
 const shared = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/shared.test.mjs')];
 const mealGas = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/meal.test.mjs')];
+const widgetGas = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/widget-queue.test.mjs')];
 const screen = [path.join(SKILL_DIR, 'screen.mjs'), '--only=4つのタブ'];
 const mealScreen = [path.join(SKILL_DIR, 'screen.mjs'), '--only=献立の確認'];
 // expect：出力の「✗／✖」の行に含まれるはずの文字（null なら、壊さずに成功すること）
@@ -24,6 +25,9 @@ const CASES = [
   { name: '献立の日がシートに届かない', args: mealScreen, file: 'js/meal.js', from: 'mealSet(m, {...extra, date, status:MEAL_PLANNED},', to: 'mealSet(m, {...extra, status:MEAL_PLANNED},', expect: '日を選ぶ：date と status が送られる' },
   { name: '献立の取り消しが効かない', args: mealScreen, file: 'js/meal.js', from: '    Object.assign(x, prev);\n', to: '    return;\n', expect: '取り消す：確認待ちに戻り' },
   { name: '献立の、ほかの端末の変更を上書きする', args: mealGas, file: 'gas/meal.js', from: 'throw new Error(MEAL_CONFLICT);', to: ';', expect: '2人が続けて押したとき' },
+  { name: 'ウィジェットの依頼を、待たずに処理する', args: widgetGas, file: 'gas/widget-queue.js', from: '< WIDGET_QUEUE_WAIT_MS', to: '< 0', expect: 'done が60秒前' },
+  { name: 'ウィジェットの依頼を、二重に完了にする', args: widgetGas, file: 'gas/widget-queue.js', from: 'receiptTime(item.lastDone) > requested', to: 'false', expect: '完了のあとで依頼の status を書けなかった' },
+  { name: 'ウィジェットの依頼の結果を、ずれた行に書く', args: widgetGas, file: 'gas/widget-queue.js', from: '!== o._key', to: '=== null', expect: '書く前に行がずれて' },
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'kurashilog-selfcheck-'));

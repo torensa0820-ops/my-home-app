@@ -168,14 +168,7 @@ function reminderAction(ss, data) {
       if (values.rule && status === REMINDER_DONE) Object.assign(values, { status: "", doneAt: "", doneBy: "" });
       reminderWrite(sheet, t.headers, found, values);
     } else if (data.action === "done") {
-      if (status !== "") throw new Error("すでに完了しています。読み込み直してください。");
-      if (rule) {
-        const due = found.nextDue instanceof Date ? found.nextDue : null;
-        const next = choreNextAfterDone(rule, now, due);
-        reminderWrite(sheet, t.headers, found, { lastDone: now, nextDue: next || "", updatedAt: now });
-      } else {
-        reminderWrite(sheet, t.headers, found, { status: REMINDER_DONE, doneAt: now, doneBy: REMINDER_BY_APP, updatedAt: now });
-      }
+      reminderMarkDone(sheet, t.headers, found, now);
       reminderChangeStock(ss, found, Number(data.addStock) || 0);
     } else if (data.action === "undo") {
       if (rule) {
@@ -201,6 +194,20 @@ function reminderAction(ss, data) {
     return reminderOut(found);
   } finally {
     lock.releaseLock();
+  }
+}
+
+// 1件を完了にする（ロックは呼び出し側で取る）。row は「リマインダー」の行。ウィジェットの依頼（widget-queue.js）からも使う
+// くり返し：lastDone を書いて nextDue を次へ進める（status は空のまま）。くり返しなし：status=done
+function reminderMarkDone(sheet, headers, row, now) {
+  if (String(row.status ?? "") !== "") throw new Error("すでに完了しています。読み込み直してください。");
+  const rule = choreParseRule(row.rule);
+  if (rule) {
+    const due = row.nextDue instanceof Date ? row.nextDue : null;
+    const next = choreNextAfterDone(rule, now, due);
+    reminderWrite(sheet, headers, row, { lastDone: now, nextDue: next || "", updatedAt: now });
+  } else {
+    reminderWrite(sheet, headers, row, { status: REMINDER_DONE, doneAt: now, doneBy: REMINDER_BY_APP, updatedAt: now });
   }
 }
 

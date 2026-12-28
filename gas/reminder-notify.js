@@ -3,7 +3,7 @@
 // ・期限のある行（家事・用事。買い物でも期限を付けたもの）：時刻を指定したものは予定時刻に、
 //   期限切れと時刻なしの今日のものは毎朝 REMINDER_MORNING_HOUR 時にまとめて
 // ・買い物：毎週 REMINDER_SHOP_WEEKDAY 曜日の REMINDER_SHOP_HOUR 時ごろに、まだ終わっていない品目のあるリストごとにカード（embed）を1枚
-// どちらも checkReminders（5分ごと）から送る。あわせて在庫とのつながり（syncStockReminders）もここで行う
+// どちらも checkReminders（5分ごと）から送る。あわせて在庫とのつながり（syncStockReminders）と、ウィジェットの依頼（processWidgetQueue）もここで行う
 // =========================================================
 const REMINDER_MORNING_HOUR = 8; // 期限切れ・時刻なしの今日のものをまとめて通知する時刻（毎朝）
 const REMINDER_MENTION = true; // 期限の通知の先頭にメンションを付けるか（担当が本人・彼女ならその人だけ、担当なしは @everyone。ID は notify.js の DISCORD_ASSIGNEE_USER_PROPS）
@@ -16,7 +16,7 @@ const REMINDER_SHOP_KEY = "REMINDER_SHOP_SENT"; // 買い物の通知を送っ�
 const REMINDER_SHOP_COLOR = 0xe2bc7a; // リストに色がないときの embed の色
 const REMINDER_SHOP_DAYS = 7; // 「今週の特売日」に出す日数（通知の日から）
 
-// 【トリガーで5分ごとに実行】在庫とのつながりと、やることの通知
+// 【トリガーで5分ごとに実行】在庫とのつながり、ウィジェットから届いた完了の依頼、やることの通知
 function checkReminders() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
@@ -32,7 +32,7 @@ function checkReminders() {
     const now = new Date();
     // どれかが失敗しても、ほかは行う（最後にまとめてエラーにする）
     const errors = [];
-    [() => syncStockReminders(ss), () => notifyDueReminders(ss, now), () => notifyShoppingIfDue(ss, now)].forEach(fn => {
+    [() => syncStockReminders(ss), () => processWidgetQueue(ss, now), () => notifyDueReminders(ss, now), () => notifyShoppingIfDue(ss, now)].forEach(fn => {
       try { fn(); } catch (e) { errors.push(e); Logger.log(String(e)); }
     });
     if (errors.length) throw errors[0];

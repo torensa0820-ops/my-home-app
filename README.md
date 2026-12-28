@@ -189,8 +189,9 @@ gas/                  GAS のコード（clasp push でこのフォルダの中�
   stock.js            在庫
   tags.js             タグの一括操作
   reminder.js         やること（リストと品目の操作、在庫とのつながり、セットアップ）
-  reminder-notify.js  やることの通知（期限・毎朝のまとめ・土曜の買い物）と、5分ごとの checkReminders
+  reminder-notify.js  やることの通知（期限・毎朝のまとめ・土曜の買い物）と、5分ごとの checkReminders（在庫とのつながり・ウィジェットの依頼もここから呼ぶ）
   calendar.js         予定（共有カレンダーの読み書き、説明欄の読み書き、予定ラベルのシート、setupCalendarLabels）
+  widget-queue.js     iPhone のウィジェットから届いた完了の依頼の処理（「ウィジェット操作」シート、setupWidgetQueue）
   meal.js             夕飯の献立（献立と決まりの読み書き、足りない具材を買い物リストに入れる、setupMeals）
   chore-rule.js       くり返しの周期の計算。GAS と画面（index.html から読み込む）の両方で使う
   shared.js           GAS と画面の両方で使う判定（文字列の正規化・タグの分解、買う物の判定、店名の合わせ方と付け方、クーポンのくり返し）
@@ -339,6 +340,27 @@ gas-card-mail/        カード利用通知メールの読み取り。読み取�
 | `createdAt`・`updatedAt` | 作成日時・更新日時 |
 
 チャットからシートに直接行を足すときは、`id`（UUID）・`listId`・`title`・`status`（空）・`source`（`チャット`）・`createdAt` を入れる。
+
+### ウィジェット操作（1行＝1つの依頼）
+
+iPhone のホーム画面のウィジェット（アプリの外で用意した Claude のウィジェット）から、やることを完了にするための依頼。ウィジェットは合言葉を持てないので、GAS の API は呼ばず、このシートの末尾に A〜E 列を書く。`setupWidgetQueue` で作る。シートがあることを合図にウィジェットに完了のボタンが出るので、ほかの処理からは作らない。**ほかのシートと違い、ウィジェットが列の位置で書くので、列の順番も変えない**。
+
+| 列 | 内容 |
+| --- | --- |
+| `id` | 依頼のID（UUID） |
+| `requestedAt` | 依頼した日時（UTC の ISO 文字列。例：`2026-12-28T11:34:56.000Z`） |
+| `reminderId` | 「リマインダー」の `id` |
+| `action` | `done`（完了にする）/ `cancel`（取りやめる） |
+| `status` | 空＝まだ処理していない、`完了`、`取消`、`対象外`（GAS が書く） |
+| `processedAt` | 処理した日時（UTC の ISO 文字列。GAS が書く） |
+
+5分ごとの `checkReminders` が次のように処理する（`gas/widget-queue.js`）。
+
+- `status` が空の行を `reminderId` ごとにまとめ、いちばん後の行だけで決める。その `requestedAt` から150秒たつまでは触らない（ウィジェットでは120秒まで取りやめられる）
+- いちばん後が `done` なら、アプリで完了を押したときと同じ処理で完了にして `完了` にする（完了した日時は、押したときではなく処理したとき）。`cancel` なら何も完了にせず `取消` にする。どちらも、それより前の行は `取消` にする
+- 次のときは完了にせず `対象外` にする：やることの行がない、すでに `done`・`dismissed`、くり返しで依頼のあとに完了している（`lastDone` が `requestedAt` より後）、リストの `askStock` が TRUE、`action`・`requestedAt` が読めない
+- 失敗した依頼は `status` が空のまま残り、次の5分ごとの処理でもう一度判断する。完了の書き込みだけが済んでいたときは、次に `対象外` になる（二重には完了しない）
+- 処理してから7日たった行は消す
 
 ### 予定ラベル（1行＝1ラベル）
 
@@ -612,11 +634,12 @@ Web アプリの URL は公開されているので、本文の `key` に入れ�
    - `setupCalendarLabels` を一度実行する（「予定ラベル」シートと最初のラベルを作り、共有カレンダーと祝日のカレンダーを1回読む。何度実行しても重複しない）。初回は Googleカレンダーの権限の許可を求められる。GAS は Web アプリを公開した人（れん）のアカウントで動くので、共有カレンダー「新アズールレーン」をそのアカウントで編集できること。**権限を許可する前に Web アプリのデプロイを更新すると、許可するまでアプリ全体が読み込めなくなる**ので、許可してからデプロイを更新する
    - `setupCardBudget` を一度実行する（「カード利用」「カード予算」「カード固定払い」シートと最初の予算・固定払いを作り、スクリプトプロパティ `CARD_FIXED_FROM` が空なら今日にし、`cardBudgetTick` を5分ごとに実行するトリガーを作る。何度実行しても重複しない）
    - `setupMeals` を一度実行する（「献立」「献立の決まり」シートを作る。何度実行しても、データは消えず重複しない）
+   - `setupWidgetQueue` を一度実行する（「ウィジェット操作」シートを作る。ウィジェットに完了のボタンが出るようになるので、`gas/widget-queue.js` を GAS に反映してから実行する。何度実行しても、データは消えず重複しない）
 4. Web アプリとしてデプロイし、URL を `js/common.js` の `GAS_URL` に入れる
 
 カードの予算の通知（Discord の embed の JSON）は `debugCardBudgetPreview` でログに出せる（送信もシートへの書き込みもしない。通知していない行があればその内容で、なければ今月の最後の行で作る。今月の固定払いが「見込み」「足し済み」「次の実行で足す」のどれかも出す）。
 
-天気の通知は `debugWeatherPreview`（ログに出すだけ。カードの下の行に、1時間ごとの予報をどこから読めたかが出る）・`debugWeatherMorningNow`（いま送る）で確かめられる。セールチェックの通知（ペイロードの JSON）は `debugSaleCheckPreview`、クーポンの通知文は `debugCouponNotifyPreview`、やることの期限の通知文（担当ごと。朝のまとめは時刻・送った日に関係なく今の内容で作る）は `debugReminderNotifyPreview`、今の献立の状態は `debugMealPreview`、土曜の買い物の通知（ペイロードの JSON。曜日・時刻に関係なく今の内容で作る）は `debugShoppingNotifyPreview` でログに出せる（送信もシートへの書き込みもしない）。
+天気の通知は `debugWeatherPreview`（ログに出すだけ。カードの下の行に、1時間ごとの予報をどこから読めたかが出る）・`debugWeatherMorningNow`（いま送る）で確かめられる。セールチェックの通知（ペイロードの JSON）は `debugSaleCheckPreview`、クーポンの通知文は `debugCouponNotifyPreview`、やることの期限の通知文（担当ごと。朝のまとめは時刻・送った日に関係なく今の内容で作る）は `debugReminderNotifyPreview`、今の献立の状態は `debugMealPreview`、ウィジェットの依頼をどう扱うかは `debugWidgetQueuePreview`、土曜の買い物の通知（ペイロードの JSON。曜日・時刻に関係なく今の内容で作る）は `debugShoppingNotifyPreview` でログに出せる（送信もシートへの書き込みもしない）。
 
 写真の即時読み取り（`gas/receipt-fire.js`）は次のように動く。今の設定・対象・起動しない理由は `debugReceiptFirePreview` でログに出せる（書き込みも送信もしない）。起動に失敗するときは `debugReceiptFireConnection` を手動で実行すると、対象が空の1回分を送り、HTTP の番号とエラーの内容をログに出す（URL とトークンの値は出さない。200 なら起動を待つ時刻 `RECEIPT_FIRE_RETRY_AT` を消す）。
 
@@ -684,5 +707,5 @@ clasp deploy -i AKfycbzCsng8oDxwQnSnUlxz1m3ANECSSH1tkmK1GIhowAkyhAM_ao7BydA1venB
 - **日付**：GAS は `Asia/Tokyo` で動く。やることの予定日時は、日本時間で計算する
 - **写真**：送る前に画面で長い辺 1600px・JPEG（品質 0.8）に縮める（iPhone の HEIC もここで JPEG になる）。1枚ずつ送るので、時間切れになっても撮った写真がまとめて失われることはない。時間切れのときは、撮影画面の「今日撮った分」で届いたか確かめる
 - **動作確認**：手元では Edge のヘッドレスモードで `index.html` を開いてスクリーンショットを撮れる（`msedge --headless=new --screenshot=... --window-size=520,900 file:///.../index.html`）。ヘッドレスの Edge は幅が約500px より狭くならない
-  - ふだんは `node .claude/skills/verify/verify.mjs` でまとめて確かめる（約20秒。Node.js 22 以上と Edge が必要）。日付計算と共通の判定のテストに加え、偽のデータと固定した日時で4つのタブを 390px 幅で開き、エラー・一覧の中身・取得に失敗したときの表示を見る。本番の GAS には通信しない。スクリーンショットは `.claude/skills/verify/output/` に残る（コミットには入らない）
+  - ふだんは `node .claude/skills/verify/verify.mjs` でまとめて確かめる（約20秒。Node.js 22 以上と Edge が必要）。日付計算・共通の判定・献立・ウィジェットの依頼のテストに加え、偽のデータと固定した日時で4つのタブを 390px 幅で開き、エラー・一覧の中身・取得に失敗したときの表示を見る。本番の GAS には通信しない。スクリーンショットは `.claude/skills/verify/output/` に残る（コミットには入らない）
   - iPhone での操作感・表示と GAS のシートの読み書きは対象外。詳しくは `.claude/skills/verify/SKILL.md`

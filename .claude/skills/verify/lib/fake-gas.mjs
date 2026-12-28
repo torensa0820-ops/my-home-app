@@ -36,9 +36,10 @@ class FakeSheet {
   deleteRows(n, count) { this.values.splice(n - 1, count); this.writes++; }
 }
 
-// now：コードから見える「今」。sheets：{シート名: 行のオブジェクトの配列}（見出しは行のキー）。key：偽の合言葉
-export function createFakeGas({ now, key, sheets = {} }) {
-  const book = new Map(), logs = [];
+// now：コードから見える「今」。sheets：{シート名: 行のオブジェクトの配列}（見出しは行のキー）。key：偽の合言葉。props：スクリプトプロパティ
+export function createFakeGas({ now, key, sheets = {}, props = {} }) {
+  const book = new Map(), logs = [], sent = []; // sent：Discord に送ろうとした内容（送らない）
+  const properties = { APP_KEY: key, ...props };
   const lock = { held: 0, taken: 0 };
   let uuid = 0;
   const ss = {
@@ -54,11 +55,15 @@ export function createFakeGas({ now, key, sheets = {} }) {
   const ctx = vm.createContext({
     console, setTimeout,
     Logger: { log: s => logs.push(String(s)) },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
     LockService: { getScriptLock: getLock },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k === 'APP_KEY' ? key : null) }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: k => properties[k] ?? null, setProperty: (k, v) => { properties[k] = String(v); }, deleteProperty: k => { delete properties[k]; },
+    }) },
     ContentService: { MimeType: {}, createTextOutput: text => ({ text, setMimeType() { return this; } }) },
+    UrlFetchApp: { fetch: (url, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 204 }; } },
     Utilities: {
+      sleep() {},
       getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
       // 日本時間だけ（テストは TZ=Asia/Tokyo で動かす）
       formatDate: (d, tz, f) => f.replace(/yyyy|MM|dd|HH|mm|ss/g, t => ({ yyyy: d.getFullYear(), MM: pad(d.getMonth() + 1), dd: pad(d.getDate()), HH: pad(d.getHours()), mm: pad(d.getMinutes()), ss: pad(d.getSeconds()) })[t]),
@@ -77,7 +82,7 @@ export function createFakeGas({ now, key, sheets = {} }) {
   };
   Object.entries(sheets).forEach(([name, rows]) => put(name, rows));
   return {
-    logs, lock, book, put,
+    logs, lock, book, put, sent,
     run: code => vm.runInContext(code, ctx),
     rows: name => { const [head, ...rest] = book.get(name).values; return rest.map(r => Object.fromEntries(head.map((c, i) => [c, r[i] ?? '']))); },
     // 画面からのリクエストと同じ入口（doPost）から呼ぶ
