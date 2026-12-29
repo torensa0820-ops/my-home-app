@@ -610,6 +610,12 @@ async function swipes(browser) {
   await openTab(app, 'stock');
   await swipe(app, '#stock-list', 300, 60);
   await expectShown(app, '在庫：左へのスワイプで次の切り替えになる', '.stock-seg .on', ['食品']);
+  // 時計の部分は iOS がページの背景の色で塗る。どのタブでも、題名の帯の一番上が背景と同じ色
+  const band = await app.page.eval(() => {
+    const page = getComputedStyle(document.body).backgroundColor, tops = [...document.querySelectorAll('.tab-panel .page-top')];
+    return { n: tops.length, bad: tops.filter(t => { const s = getComputedStyle(t); return !(s.backgroundImage === 'none' ? s.backgroundColor : s.backgroundImage).includes(page); }).length };
+  });
+  check('題名の帯：4つのタブとも、ページの背景と同じ色', band.n >= 4 && band.bad === 0, JSON.stringify(band));
   // タブバーのドラッグ：在庫から買い物まで動かして離す
   const xs = await app.page.eval(() => [...document.querySelectorAll('nav.tabbar button[data-tab]')].map(b => { const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + 20]; }));
   await app.page.drag([xs[3], [xs[3][0] - 20, xs[3][1]], xs[2], [xs[1][0] + 60, xs[1][1]], xs[1]]);

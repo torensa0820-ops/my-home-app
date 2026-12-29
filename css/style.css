@@ -1,10 +1,10 @@
 /* テーマ「オレンジ」：白地に墨の文字と線、差し色はオレンジ1色
-   オレンジは、きょう・買い物の題名の帯、選んでいるタブ、クーポンの券、いちばん押してほしいボタン（1つのシートに1つ）だけに使う
+   オレンジは、題名の帯（iPhone の時計の部分まで続けて見せる）、選んでいるタブ、クーポンの券、いちばん押してほしいボタン（1つのシートに1つ）だけに使う
    色の上の文字は 4.5:1 以上にしている（オレンジの上は墨。オレンジの文字は墨の上だけ） */
 :root{
   --bg:#FFFFFF;
   --ink:#1B1B19;     /* 文字・枠・黒いボタン */
-  --accent:#FF8C2B;  /* オレンジ（上の文字は --ink。7.5:1） */
+  --accent:#FF9D4A;  /* オレンジ（上の文字は --ink。8:1 以上） */
   --accent-soft:#FFE8D3;
   --soft:#F2F2EC;    /* 薄い灰色の面 */
   --line:#E3E3DD;    /* 行の間の線 */
@@ -30,7 +30,9 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
 [hidden]{display:none !important;}
 html,body{height:100%;}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:"Zen Kaku Gothic New",-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;font-weight:500;font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;overscroll-behavior-y:none;}
+/* 時計の部分（ステータスバー）はページの外で、iOS がページの背景の色で塗る。題名の帯と続いて見えるように、背景をオレンジにする（中身は #app の白の上に置く） */
+html{background:var(--accent);}
+body{margin:0;background:var(--accent);color:var(--ink);font-family:"Zen Kaku Gothic New",-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;font-weight:500;font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;overscroll-behavior-y:none;}
 button,input,select,textarea{font-family:inherit;color:inherit;}
 button{border:none;background:none;padding:0;font-size:14px;font-weight:700;line-height:1.35;touch-action:manipulation;cursor:pointer;}
 button:disabled{opacity:.4;}
@@ -43,7 +45,7 @@ h1,h2,h3,p{margin:0;}
 .x-scroll::-webkit-scrollbar{display:none;}
 
 /* ---------- 画面の枠 ---------- */
-#app{display:flex;flex-direction:column;height:100%;}
+#app{display:flex;flex-direction:column;height:100%;background:var(--bg);}
 /* タブの画面は main いっぱいに重ねて置き、中の .page-body がそれぞれスクロールする（タブごとにスクロール位置を覚える）
    見えていない画面も大きさを測れるように、display ではなく visibility で隠す（js/calendar.js が行の位置を測る）
    切り替えでは画面ごと横にスライドさせる（js/main.js）。動いている途中の画面は .tab-leaving で見せたまま押せなくする */
@@ -53,6 +55,9 @@ main{flex:1;position:relative;overflow:hidden;}
 .tab-panel.tab-leaving{pointer-events:none;}
 .page{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);}
 .page-top{flex:none;padding:calc(18px + var(--safe-top)) var(--page-pad) 10px;}
+/* 題名の行だけオレンジ。きょうと買い物（.orange）は、夕飯のカードや店のボタンまで続ける */
+.page-top:not(.orange){--band:calc(68px + var(--safe-top));background:linear-gradient(var(--accent) var(--band),var(--bg) var(--band));}
+.page-top:not(.orange) .page-head:not(:last-child){margin-bottom:14px;}
 .page-top.orange{background:var(--accent);padding-bottom:16px;}
 .page-body{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 var(--page-pad) calc(var(--tabbar-h) + 40px);}
 .page-head{display:flex;align-items:center;gap:4px;min-height:44px;}
@@ -224,7 +229,7 @@ nav.tabbar[data-active="cal"] [data-tab="cal"],nav.tabbar[data-active="stock"] [
 .cal-page .page-top{padding-bottom:0;}
 .cal-page .page-head h1{font-size:22px;}
 .cal-nav{flex:none;width:36px;height:44px;display:grid;place-items:center;}
-.cal-month{position:relative;overflow:hidden;margin:0 -6px;}
+.cal-month{position:relative;overflow:hidden;margin:14px -6px 0;}
 .cal-wd,.cal-cells{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;}
 .cal-wd{padding:4px 0;font-size:12px;font-weight:700;line-height:1.4;color:var(--muted);}
 .cal-cell{height:38px;border-radius:10px;font-size:16px;font-weight:700;line-height:1.1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;}
