@@ -1,8 +1,8 @@
-// 献立：1週間の夕飯。予定タブの「献立の確認」（レシートから Claude が作った候補）と、週の一覧の「夕飯：〜」「＋ 夕飯」・編集シート
+// 献立：1週間の夕飯。「献立の確認」（レシートから Claude が作った候補。きょうの「確認待ち」から開く）と、予定タブの夕飯の列・編集シート
 // データは GAS の getMeals（起動時は getAll にまとめて取得）。候補を作るのはアプリの外の Claude のタスクで、ここでは推測しない
 // status：空＝確認待ち ／ 予定（date が空なら日が未定） ／ 違う ／ 削除
 // 確認・日の割り当ては、すぐ画面に反映してから GAS に送り、「取り消す」を出す（やることの完了と同じ）。失敗したら元に戻して読み込み直す
-// 週の一覧とマス目の描画は js/calendar.js（calRender から mealBanner・mealWeekItems・mealDrawDays を呼ぶ）
+// 予定タブの一覧の描画は js/calendar.js（calRender から mealDayItems・mealDrawDays を呼ぶ）
 
 const MEAL_PLANNED = '予定', MEAL_WRONG = '違う', MEAL_DELETED = '削除';
 const MEAL_RULE_CANDIDATE = '候補', MEAL_RULE_OFF = '無効';
@@ -11,7 +11,7 @@ const MEAL_ADD_DAYS = 7;       // 「＋ 夕飯」を出す日（今日から何
 const MEAL_CHIP_FROM = -1, MEAL_CHIP_TO = 6; // 日のチップ（昨日から6日先まで）
 const MEAL_LIST_KEY = 'kurashilog.mealList'; // 最後に選んだ買い物リスト
 
-// ready：「献立」シートがあり、読めたか。lost：起動時に読めなかった（予定タブを開いたときに読み直す）
+// ready：「献立」シートがあり、読めたか。lost：起動時に読めなかった（きょう・予定を開いたときに読み直す）
 // server：id → GAS にある内容（送るときに、ほかの端末の変更と比べるのに使う）
 // queue：id → 送っている途中の通信（同じ献立の操作は、前の返事を待ってから順に送る）。ops：送っている数。ver：書き込みのたびに増える番号
 const meal = {ready:false, lost:false, items:[], rules:[], server:new Map(), queue:new Map(), ops:0, ver:0, lastLoad:0,
@@ -49,7 +49,7 @@ function mealReload(){
     })
     .catch(err=>toastError('献立：' + errMsg(err)));
 }
-// 予定タブを開いたとき（js/calendar.js から呼ぶ）。予定と同じ間隔で読み直す
+// きょう・予定タブを開いたとき（js/today.js・js/calendar.js から呼ぶ）。予定と同じ間隔で読み直す
 function mealTabShown(){
   if(meal.lost || (meal.ready && Date.now() - meal.lastLoad > CAL_RELOAD_MS)){
     meal.lost = false;
@@ -144,12 +144,12 @@ function mealChanged(){
   document.querySelectorAll('#tm-body .meal-missing').forEach(el=>el._draw());
   mealRefreshReview();
 }
-const mealSheetOpen = view=>tmBackdrop.classList.contains('show') && tm.stack.length > 0 && tm.stack[tm.stack.length - 1][0] === view;
-// 開いている「献立の確認」を描き直す（中身が変わったときだけ。スクロールの位置は変えない）。残りがなければ閉じる
+// 開いている「献立の確認」を描き直す（中身が変わったときだけ。スクロールの位置は変えない）。残りがなければ「確認待ち」に戻る
 function mealReviewKey(){ return JSON.stringify([mealPending(), mealRuleCandidates()]); }
 function mealRefreshReview(){
-  if(!mealSheetOpen(mealReviewView) || meal.shown === mealReviewKey()) return;
-  if(!mealPending().length && !mealRuleCandidates().length){ closeSheet(); return; }
+  inboxRefresh();
+  if(!tmIsOpen(mealReviewView) || meal.shown === mealReviewKey()) return;
+  if(!mealPending().length && !mealRuleCandidates().length){ inboxBack(); return; }
   mealRedrawReview();
 }
 function mealRedrawReview(){
@@ -158,25 +158,28 @@ function mealRedrawReview(){
   tmBody.scrollTop = top;
 }
 
-// 月と週の一覧の上に出す「献立の確認 n件」（なければ何も出さない）
-function mealBanner(){
-  const n = mealPending().length + mealRuleCandidates().length;
-  if(!n) return '';
-  return h('button', {type:'button', class:'import-banner meal', onclick:()=>openSheet('cal', mealReviewView)},
-    h('b', {class:'text'}, `献立の確認 ${n}件`), h('span', {class:'chev'}, '›'));
-}
-// 週の一覧の1日に出す夕飯。決まっていない日（今日から MEAL_ADD_DAYS 日先まで）には「＋ 夕飯」
-function mealWeekItems(k){
+// 予定タブの1日に出す夕飯。決まっていない日（今日から MEAL_ADD_DAYS 日先まで）には「＋ 夕飯」
+function mealDayItems(k){
   const dinners = mealsOn(k).map(m=>{
     const over = mealOver(m.date, m.useBy);
-    const el = h('div', {class:'cal-wit meal' + (over ? ' over' : '')}, h('span', {}, `夕飯：${mealName(m)}`), over ? h('small', {}, `期限 ${mdLabel(m.useBy)} を過ぎています`) : '');
+    const el = h('button', {type:'button', class:'dinner' + (over ? ' over' : ''), 'aria-label':`夕飯：${mealName(m)}`}, icon('pot', 16),
+      h('span', {}, h('b', {}, mealName(m)), over ? h('small', {}, `期限 ${mdLabel(m.useBy)} を過ぎています`) : ''));
     el._open = ()=>openSheet('cal', mealEditView, m);
     return el;
   });
-  if(dinners.length || !meal.ready || k < todayStr() || k > mealTodayPlus(MEAL_ADD_DAYS)) return dinners;
-  const add = h('button', {type:'button', class:'cal-wit meal-add'}, '＋ 夕飯');
+  if(dinners.length || k < todayStr() || k > mealTodayPlus(MEAL_ADD_DAYS)) return dinners;
+  const add = h('button', {type:'button', class:'dinner-add'}, '＋ 夕飯');
   add._open = ()=>openSheet('cal', mealAddView, k);
   return [add];
+}
+// 「買い物に入れる」で入れた、この献立の材料のうち、まだ買っていない品目（メモの1行目が「献立：（献立名）」。gas/meal.js が書く）
+function mealShopItems(m){
+  const head = `献立：${m.title}`;
+  return todo.items.filter(i=>{
+    const line = String(i.memo || '').split('\n')[0];
+    const list = todoListOf(i.listId);
+    return m.title && todoIsOpen(i) && list && list.active && list.kind === '買い物' && (line === head || line.startsWith(head + ' '));
+  });
 }
 
 // ---------- 日のチップ ----------
@@ -215,7 +218,8 @@ function mealEnsureDays(){
 }
 
 // ---------- 献立の確認 ----------
-function mealReviewView(){
+// id：最初に見せる献立か決まり（「確認待ち」で押した1件）
+function mealReviewView(id = ''){
   tmTitle.textContent = '献立の確認';
   meal.shown = mealReviewKey();
   mealEnsureDays();
@@ -223,16 +227,21 @@ function mealReviewView(){
   if(!pending.length && !rules.length) tmBody.append(h('p', {class:'empty-msg'}, '確認する献立はありません'));
   if(pending.length) tmBody.append(h('div', {class:'tm-section'},
     h('h3', {}, `確認待ち（${pending.length}件）`),
-    h('p', {class:'tm-note tm-lead'}, 'レシートから推測した夕飯です。食べる日を押すと、その日の夕飯に入ります。'),
+    h('p', {class:'tm-note tm-lead'}, '食べる日を押すと、その日の夕飯に入ります。'),
     pending.map(mealReviewCard)));
   if(rules.length) tmBody.append(h('div', {class:'tm-section'},
     h('h3', {}, `献立の決まりの候補（${rules.length}件）`),
-    rules.map(r=>h('div', {class:'import-info'},
+    rules.map(r=>h('div', {class:'import-info', 'data-id':r.id},
       r.kind ? h('div', {class:'sub'}, r.kind) : '',
       h('div', {}, r.content),
       h('div', {class:'meal-actions'},
         h('button', {type:'button', class:'row-action', onclick:()=>mealSet(r, {status:''}, '決まりを有効にしました')}, '今後もこうする'),
         h('button', {type:'button', class:'row-action', onclick:()=>mealSet(r, {status:MEAL_RULE_OFF}, '決まりを使わないことにしました')}, '使わない'))))));
+  const first = id && [...tmBody.querySelectorAll('.import-info')].find(el=>el.dataset.id === id);
+  if(first){
+    tm.stack[tm.stack.length - 1][1] = []; // 描き直すときは、見ている位置のまま
+    requestAnimationFrame(()=>{ if(first.isConnected) tmBody.scrollTop = first.offsetTop - 12; });
+  }
 }
 // 名前・材料・期限・理由・確度
 function mealInfo(m){
@@ -246,7 +255,7 @@ function mealInfo(m){
 function mealReviewCard(m){
   const w = meal.wrong;
   const toggle = ()=>{ meal.wrong = {id:w.id === m.id ? '' : m.id, other:false, text:''}; mealRedrawReview(); };
-  return h('div', {class:'import-info'}, mealInfo(m), mealMissingBox(m),
+  return h('div', {class:'import-info', 'data-id':m.id}, mealInfo(m), mealMissingBox(m),
     mealDayChips(k=>mealAssign(m, k)),
     h('div', {class:'meal-actions'},
       h('button', {type:'button', class:'row-action', onclick:()=>mealAssign(m, '')}, 'あとで決める'),
@@ -310,7 +319,7 @@ function mealFields(m){
 
 // ---------- 足りない具材 ----------
 function mealShopLists(){ return todo.lists.filter(l=>l.active && l.kind === '買い物').sort(todoBySort); }
-// 1つずつ「買い物リストに入れる」か「家にある」を選ぶ。どちらでも missing から外す（なくなれば何も出さない）
+// 1つずつ「買い物に入れる」か「家にある」を選ぶ。どちらでも missing から外す（なくなれば何も出さない）
 function mealMissingBox(m){
   const box = h('div', {class:'meal-missing'});
   let shown = null;
@@ -331,7 +340,7 @@ function mealMissingBox(m){
     sel.value = lists.some(l=>String(l.id) === saved) ? saved : lists.length === 1 ? String(lists[0].id) : '';
     box.append(h('div', {class:'meal-missing-head'}, h('span', {}, '足りないかも'), sel),
       ...names.map(name=>{
-        const add = h('button', {type:'button', class:'row-action'}, '買い物リストに入れる');
+        const add = h('button', {type:'button', class:'row-action'}, '買い物に入れる');
         const have = h('button', {type:'button', class:'row-action', onclick:()=>
           mealSet(m, {missing:splitTags(m.missing).filter(n=>n !== name).join(',')}, `「${name}」を「足りないかも」から外しました`)}, '家にある');
         add.addEventListener('click', ()=>mealAddToList(m, name, sel, [add, have]));
@@ -424,20 +433,12 @@ function mealEditView(m){
 }
 
 // ---------- 「＋ 夕飯」 ----------
-// k の日に、日が未定の献立から選ぶか、新しい名前を入れて足す
+// k の日に、新しい名前を入れて足すか、日が未定の献立から選ぶ。確認待ちの献立があれば、確認の画面も開ける
 function mealAddView(k){
   tmTitle.textContent = `${calMd(k)}の夕飯`;
-  const undated = mealsUndated();
-  if(undated.length) tmBody.append(h('div', {class:'tm-section'},
-    h('h3', {}, '日が未定の献立から選ぶ'),
-    undated.map(m=>h('div', {class:'todo-list-row'},
-      h('button', {type:'button', class:'tm-row import-row', onclick:()=>{ closeSheet(); mealAssign(m, k); }},
-        h('span', {class:'name'}, h('span', {}, mealName(m)),
-          m.ingredients ? h('small', {}, splitTags(m.ingredients).join('、')) : ''),
-        m.useBy ? h('span', {class:'count' + (mealOver(k, m.useBy) ? ' warn' : '')}, `期限 ${mdLabel(m.useBy)}`) : ''),
-      h('button', {type:'button', class:'row-action meal-fix', onclick:()=>tmShow(mealEditView, m)}, '直す')))));
+  const undated = mealsUndated(), pending = mealPending();
   const name = h('input', {type:'text', placeholder:'例：カレー', enterKeyHint:'done', 'aria-label':'新しい献立の名前'});
-  const add = h('button', {type:'submit', class:'tm-btn'}, '追加');
+  const add = h('button', {type:'submit', class:'tm-btn'}, '決める');
   let sent = {id:'', title:''}; // 同じ名前で送り直すときは同じ id にして、二重に足さない
   const form = h('form', {class:'tm-inline meal-new', onsubmit:e=>{
     e.preventDefault();
@@ -458,6 +459,18 @@ function mealAddView(k){
       })
       .catch(err=>{ tm.busy = false; add.disabled = false; toastError(errMsg(err)); });
   }}, name, add);
-  tmBody.append(h('div', {class:'tm-section'}, h('h3', {}, '新しい名前を入れる'), form));
-  if(!undated.length) name.focus();
+  tmBody.append(h('div', {class:'tm-section'}, h('h3', {}, '新しく入れる'), form));
+  if(undated.length) tmBody.append(h('div', {class:'tm-section'},
+    sectionHead('日が未定の献立', '押すとこの日に入る'),
+    undated.map(m=>h('div', {class:'move-row'},
+      h('button', {type:'button', class:'move-main', onclick:()=>{ closeSheet(); mealAssign(m, k); }},
+        h('span', {class:'main'}, h('span', {class:'t1'}, mealName(m)),
+          h('span', {class:'t2'}, m.ingredients ? splitTags(m.ingredients).join('、') : '', m.ingredients && m.useBy ? '・' : '',
+            m.useBy ? h('span', {class:mealOver(k, m.useBy) ? 'exp expired' : ''}, `期限 ${mdLabel(m.useBy)}`) : ''))),
+      h('button', {type:'button', class:'row-action meal-fix', onclick:()=>tmShow(mealEditView, m)}, '直す')))));
+  if(pending.length) tmBody.append(h('div', {class:'tm-section'},
+    sectionHead('確認待ちの献立'),
+    pending.map(m=>linkRow(mealName(m), m.useBy ? `材料の期限 ${mdLabel(m.useBy)}` : '', ()=>tmShow(mealReviewView)))));
+  if(!undated.length && !pending.length) name.focus();
 }
+mealAddView.short = true;

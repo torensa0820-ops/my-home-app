@@ -9,117 +9,34 @@
 <title>くらしログ</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body data-tab="today">
 <div id="app">
-  <header>
-    <div class="app-bar">
-      <div class="brand"><img src="apple-touch-icon.png" alt="">くらしログ</div>
-      <div class="app-actions">
-        <button type="button" id="camera-btn" class="icon-btn" aria-label="カメラ読み込み">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
-        </button>
-        <button type="button" id="key-btn" class="icon-btn" aria-label="合言葉">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="m11.3 12.2 8.2-8.2M16 7.5l3 3"/></svg>
-        </button>
-        <button type="button" id="reload-btn" class="icon-btn" aria-label="最新版を読み込む">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
-        </button>
-      </div>
-    </div>
-    <div id="page-head"><div><h1>在庫管理</h1><p>商品名をタップで編集・＋−で数量を更新</p></div></div>
-  </header>
-
+  <!-- 中身は js が作る（きょう：today.js、買い物：shop.js、予定：calendar.js、在庫：stock.js）。並び順はタブバーと同じ -->
   <main>
-    <!-- ===== 在庫タブ ===== -->
-    <section id="stock-panel" class="tab-panel active">
-      <div class="tab-scroll">
-      <div id="stock-imports"></div>
-      <div class="list-head">
-        <div class="section-title">登録中の商品</div>
-        <button type="button" id="stock-edit-toggle" class="edit-toggle">整理</button>
-      </div>
-      <div class="cat-tabs" id="stock-cats" role="tablist" aria-label="カテゴリ"></div>
-      <div class="filter-bar" id="stock-filter"></div>
-      <div id="stock-list"><p class="empty-msg">読み込み中…</p></div>
-      </div>
-
-      <button type="button" class="fab" data-compose="stock" aria-label="登録">＋</button>
-      <div class="compose" data-kind="form" id="stock-compose" role="dialog" aria-labelledby="stock-compose-title">
-        <div class="compose-grip" aria-hidden="true"><span></span></div>
-        <div class="compose-head">
-          <h2 id="stock-compose-title">新しく登録する</h2>
-          <button type="button" class="text-btn compose-close">閉じる</button>
-        </div>
-        <p class="compose-hint">一覧の商品をタップすると、商品名・カテゴリ・収納場所・タグを入力できます</p>
-        <div class="compose-body">
-          <form id="stock-form">
-            <div class="field"><label>商品名</label><input type="text" id="s-name" required placeholder="例：ティッシュ"></div>
-            <div class="row2"><div class="field"><label>個数</label><input type="number" id="s-value" required value="1" inputmode="numeric"></div></div>
-            <div class="field"><label>カテゴリ</label>
-              <select id="s-category-select" class="hybrid-select"></select>
-              <input type="text" id="s-category-input" class="hybrid-input" placeholder="新しいカテゴリを入力">
-              <p class="form-note">未選択なら「未分類」に入ります。最初は選んでいるタブのカテゴリが入ります。</p>
-            </div>
-            <div class="field"><label>収納場所</label>
-              <select id="s-location-select" class="hybrid-select"></select>
-              <input type="text" id="s-location-input" class="hybrid-input" placeholder="新しい収納場所を入力">
-            </div>
-            <div class="field"><div class="label-row"><label>タグ（複数選択可）</label><button type="button" class="text-btn" data-tag-manage>管理</button></div>
-              <div id="s-tags-chips" class="chips"></div>
-              <input type="text" id="s-tags-input" placeholder="新しいタグを入力して改行で追加">
-              <p class="form-note">カテゴリを選ぶと、そのカテゴリで使っているタグだけを出します。ほかのカテゴリのタグも、入力欄に入れると付けられます。</p>
-              <p class="form-note">タグ「ストック」を付けた商品は、撮ったレシートにあれば夜に自動で個数を足します。</p>
-            </div>
-            <details>
-              <summary>賞味期限・容量・型番（任意）</summary>
-              <div class="field" style="margin-top:10px;"><label>賞味期限</label><input type="date" id="s-expiration"><p class="form-note">登録済みの商品名で登録すると、賞味期限と容量が同じなら個数を足し、違えば分けて管理します。</p></div>
-              <div class="field" id="s-size-field"><label>容量</label><input type="text" id="s-size" placeholder="例：2L"><p class="form-note">普段と違う容量の物を買ったときだけ入れます（例：2L、1200g）。空なら普段の量として扱います。</p></div>
-              <div class="field"><label>型番</label><input type="text" id="s-model" placeholder="例：EC-CT12"><p class="form-note">型番を入れた商品は家具・家電や設備の記録として扱い、一覧では個数の＋−の代わりに型番を表示します。</p></div>
-            </details>
-            <button type="submit" class="submit-btn">この商品を登録</button>
-          </form>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===== クーポンタブ ===== -->
-    <section id="coupon-panel" class="tab-panel">
-      <div class="tab-scroll"><div id="coupons"><p class="empty-msg">読み込み中…</p></div></div>
-      <!-- 一覧と候補のどちらのページかを示す点（候補があるときだけ出す。js/coupon.js） -->
-      <div id="coupon-dots" class="page-dots" aria-hidden="true" hidden><span></span><span></span></div>
-    </section>
-
-    <!-- ===== やることタブ ===== -->
-    <section id="todo-panel" class="tab-panel">
-      <div id="todo-view"></div>
-    </section>
-
-    <!-- ===== 予定タブ（js/calendar.js。月のマス目の上に、週の一覧を重ねて開く） ===== -->
-    <section id="cal-panel" class="tab-panel">
-      <div id="cal-view"></div>
-    </section>
+    <section id="today-panel" class="tab-panel active"><div id="today-view"></div></section>
+    <section id="shop-panel" class="tab-panel"><div id="shop-view"></div></section>
+    <section id="cal-panel" class="tab-panel"></section>
+    <section id="stock-panel" class="tab-panel"></section>
   </main>
 
-  <nav class="tabbar" data-active="stock">
+  <nav class="tabbar" data-active="today">
     <span class="tab-thumb" aria-hidden="true"></span>
     <label class="tab-haptic" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
-    <button data-tab="stock" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg>在庫</button>
-    <button data-tab="coupon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h15A1.5 1.5 0 0 1 21 8.5V10a2 2 0 0 0 0 4v1.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15.5V14a2 2 0 0 0 0-4z"/><path d="M15 7v2M15 11v2M15 15v2"/></svg>クーポン</button>
-    <button data-tab="todo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/></svg>やること</button>
-    <button data-tab="cal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8 14h2M14 14h2M8 17h2"/></svg>予定</button>
+    <button type="button" data-tab="today" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1 1M17.4 17.4l1 1M18.4 5.6l-1 1M6.6 17.4l-1 1"/></svg>きょう</button>
+    <button type="button" data-tab="shop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2 11h10l2-8H6.3M9 19.5h.01M16.5 19.5h.01"/></svg>買い物</button>
+    <button type="button" id="camera-btn" aria-label="撮る"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z"/></svg></button>
+    <button type="button" data-tab="cal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4zM4 10h16M8 3v4M16 3v4"/></svg>予定</button>
+    <button type="button" data-tab="stock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>在庫</button>
   </nav>
-</div>
-<div id="sheet-backdrop">
-  <div class="sheet" id="delete-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div>
 </div>
 <div id="tm-backdrop">
   <div class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="tm-title">
     <div class="tm-head">
       <button type="button" class="text-btn" id="tm-back">‹ 戻る</button>
-      <h2 id="tm-title">タグ管理</h2>
+      <h2 id="tm-title"></h2>
       <button type="button" class="text-btn" id="tm-close">閉じる</button>
     </div>
     <div class="tm-body" id="tm-body"></div>
@@ -145,6 +62,7 @@
 <script src="gas/shared.js"></script>
 <script src="js/common.js"></script>
 <script src="js/motion.js"></script>
+<script src="js/nav-stack.js"></script>
 <script src="js/panels.js"></script>
 <script src="js/app-key.js"></script>
 <script src="js/category-swipe.js"></script>
@@ -154,10 +72,13 @@
 <script src="js/coupon.js"></script>
 <script src="js/receipt.js"></script>
 <script src="js/rule-editor.js"></script>
-<script src="js/nav-stack.js"></script>
 <script src="js/reminder.js"></script>
 <script src="js/meal.js"></script>
 <script src="js/calendar.js"></script>
+<script src="js/today.js"></script>
+<script src="js/shop.js"></script>
+<script src="js/inbox.js"></script>
+<script src="js/menu.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // 合言葉の入力欄：この端末に最初の1回だけ入れる。合っているかを GAS に確かめてから保存する
-// ヘッダーの鍵のボタンで開く。GAS に合言葉で断られたときは、ひとりでに開く
+// 「…」（設定と管理）の「合言葉」から開く。GAS に合言葉で断られたときは、ひとりでに開く
 // 編集中の画面を閉じずに済むよう、編集用のシート（tm）とは別の、上に重なるシートにする
 // 合言葉の保存と送信は js/common.js（appKey・sendToGas）
 
@@ -14,16 +14,15 @@ const keyInput = document.getElementById('key-input');
 const keySubmit = document.getElementById('key-submit');
 const keyStatus = document.getElementById('key-status');
 const keyError = document.getElementById('key-error');
-const keyBtn = document.getElementById('key-btn');
 let appKeyProblem = '';      // GAS に断られた理由（missing / wrong / unset）。断られていなければ空
 let appKeyNeedsLoad = false; // 起動時のデータを合言葉で断られた（合言葉が合ったら、開き直してデータを読む）
 
+function appKeyStatusText(){ return !appKey ? '未設定' : appKeyProblem ? '入れ直しが必要です' : '設定済み'; }
 function drawAppKey(){
   const ok = !!appKey && !appKeyProblem;
-  keyStatus.textContent = ok ? '設定済み' : appKeyProblem && appKey ? '入れ直しが必要です' : '未設定';
+  keyStatus.textContent = appKeyStatusText();
   keyStatus.classList.toggle('ok', ok);
-  keyBtn.classList.toggle('alert', !ok);
-  keyBtn.setAttribute('aria-label', `合言葉（${keyStatus.textContent}）`);
+  document.body.classList.toggle('key-alert', !ok); // 「…」のボタンに赤い点を付ける
 }
 function openAppKey(message = ''){
   keyError.textContent = message;
@@ -59,6 +58,7 @@ keyForm.addEventListener('submit', async e=>{
     drawAppKey();
     closeAppKey();
     if(appKeyNeedsLoad){ location.reload(); return; }
+    if(tmIsOpen(menuView)) tmRender();
     toast('合言葉を設定しました');
   } catch(err) {
     keyError.textContent = errMsg(err);
@@ -70,5 +70,4 @@ keyForm.addEventListener('submit', async e=>{
 document.getElementById('key-show').addEventListener('change', e=>{ keyInput.type = e.target.checked ? 'text' : 'password'; });
 document.getElementById('key-close').addEventListener('click', closeAppKey);
 keyBackdrop.addEventListener('click', e=>{ if(e.target === keyBackdrop) closeAppKey(); });
-keyBtn.addEventListener('click', ()=>openAppKey());
 drawAppKey();

@@ -8,6 +8,14 @@ const NAV_BACK_SHIFT = 0.3;    // 後ろの画面を左にずらす割合（画�
 const NAV_DONE_RATIO = 0.4;    // 指を離したとき、この割合以上動かしていれば戻る
 const NAV_FLICK = 0.5;         // 指を離したとき、この速さ（px/ms）以上で右へはじいていれば戻る
 
+// 画面が動いている間は描き直さず、動き終わってから1回だけ描く（fn は同じ関数を渡す）
+function navRender(stack, fn){
+  if(!stack.busy()){ fn(); return; }
+  if(fn._waiting) return;
+  fn._waiting = true;
+  stack.whenIdle(()=>{ fn._waiting = false; navRender(stack, fn); });
+}
+
 // container：画面を積む要素。root：一番下の画面（container の中に入れる）
 // opts.onProgress(p)：スワイプ中・動きの途中に呼ぶ（p は 0＝前面の画面だけ見えている 〜 1＝後ろの画面に戻った）
 // opts.onPop()：前面の画面を閉じ終わったときに呼ぶ

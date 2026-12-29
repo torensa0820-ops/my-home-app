@@ -1,83 +1,37 @@
-// 画面の部品：ヘッダーの題名、下から出るパネル（登録フォーム・絞り込み）、編集用のシート、長押しボタン
+// 画面の部品：タブの画面の枠（題名・中身・下の入力欄）、編集用のシート、長押しボタン
 
-// ---------- ヘッダーの題名と説明 ----------
-// pageHead.set(題名, 説明) で入れ替える。タブの切り替えや、やることのリストの開閉では横にスライドさせる
-const pageHead = createTitleSwap(document.getElementById('page-head'));
-
-// ---------- 下から出るパネル（登録フォーム・タグの絞り込み） ----------
-// 「＋ 登録」や「絞り込み」で開き、一覧の上に重ねて表示する。上端のつまみをドラッグして高さを変えられる
-// body の data-compose に開いているパネルの種類（form / filter）を入れる
-let composeHeight = null; // ドラッグで変えた高さ（px）。未設定なら表示領域の55%
-function openPanelKind(){ return document.body.dataset.compose || ''; }
-// 登録フォームが開いているか（一覧のタップでフォームに入力するかの判定に使う）
-function isComposing(){ return openPanelKind() === 'form'; }
-function activeCompose(){
-  const kind = openPanelKind();
-  return kind ? document.querySelector(`.tab-panel.active .compose[data-kind="${kind}"]`) : null;
+// ---------- タブの画面の枠 ----------
+// top（題名など）と foot（下に固定する入力欄）は動かさず、body だけがスクロールする
+// 描き直すときは top・body の中身だけを入れ替えるので、スクロールの位置と入力中の文字は残る
+function makePage(cls = ''){
+  const top = h('div', {class:'page-top'}), body = h('div', {class:'page-body'}), foot = h('div', {class:'page-foot'});
+  return {el:h('div', {class:'page ' + cls}, top, body, foot), top, body, foot};
 }
-function applyComposeHeight(){
-  const root = document.documentElement.style;
-  if(!openPanelKind()){ root.setProperty('--compose-pad', '0px'); return; }
-  if(composeHeight) root.setProperty('--compose-h', composeHeight + 'px');
-  // 一覧の最後まで見られるよう、パネルの高さ分だけ一覧の下に余白を足す
-  const panel = activeCompose();
-  if(panel) root.setProperty('--compose-pad', panel.getBoundingClientRect().height + 'px');
+// 題名の行。back：{label, run} なら左に「戻る」の矢印。right：右に並べるボタン。いちばん右に「…」（設定と管理）を出す
+function pageHeader(title, {back = null, right = []} = {}){
+  return h('header', {class:'page-head' + (back ? ' has-back' : '')},
+    back ? h('button', {type:'button', class:'head-back', 'aria-label':back.label, onclick:back.run}, icon('left')) : '',
+    typeof title === 'string' ? h('h1', {}, title) : title, right,
+    h('button', {type:'button', class:'menu-btn', 'aria-label':'設定と管理', onclick:()=>openMenu()}, icon('more', 24, 3.4)));
 }
-function openCompose(kind = 'form'){
-  document.body.dataset.compose = kind;
-  applyComposeHeight();
+// 題名の右の黒いボタン（「＋ 登録」など）
+function headAdd(label, onclick){ return h('button', {type:'button', class:'head-add', onclick}, icon('plus', 16, 2.6), label); }
+// 中身の見出し。right：右端に出す文字やボタン
+function sectionHead(title, right = ''){
+  return h('div', {class:'sec-head'}, h('h2', {}, title), right ? h('span', {class:'sec-right'}, right) : '');
 }
-function closeCompose(){
-  delete document.body.dataset.compose;
-  applyComposeHeight();
+// 名前・説明・右の文字・「›」の1行（押すと開く）
+function linkRow(title, sub, onclick, {right = '', iconName = ''} = {}){
+  return h('button', {type:'button', class:'link-row', onclick},
+    iconName ? icon(iconName) : '',
+    h('span', {class:'main'}, h('span', {class:'t1'}, title), sub ? h('span', {class:'t2'}, sub) : ''),
+    right ? h('span', {class:'right'}, right) : '', icon('right', 16));
 }
-// 動かさずに閉じる（タブの切り替えでは、パネルがタブと一緒に動いて大きさが変わって見えるため）
-function closeComposeNow(){
-  const panel = activeCompose();
-  if(panel) panel.style.transition = 'none';
-  closeCompose();
-  if(panel){ void panel.offsetWidth; panel.style.transition = ''; }
-}
-document.querySelectorAll('.fab').forEach(b=>b.addEventListener('click', ()=>openCompose('form')));
-document.querySelectorAll('.compose-close').forEach(b=>b.addEventListener('click', closeCompose));
-// つまみだけでなく、タイトルと説明文の行（ヘッダー部分）全体をドラッグして高さを変えられるようにする
-function enableComposeDrag(panel){
-  const areas = panel.querySelectorAll('.compose-grip, .compose-head, .compose-hint');
-  let startY = null, startH, pointerId;
-  const onDown = e=>{
-    if(e.target.closest('button')) return; // 「閉じる」ボタンはタップとして扱う
-    startY = e.clientY;
-    startH = panel.getBoundingClientRect().height;
-    pointerId = e.pointerId;
-    try { e.currentTarget.setPointerCapture(pointerId); } catch(_){} // 指が領域の外に出てもドラッグを続ける
-  };
-  const onMove = e=>{
-    if(startY == null || e.pointerId !== pointerId) return;
-    const navTop = document.querySelector('nav.tabbar').getBoundingClientRect().top;
-    const max = navTop - 80; // ヘッダー付近までは広げられる
-    composeHeight = Math.round(Math.min(max, Math.max(160, startH + (startY - e.clientY))));
-    applyComposeHeight();
-  };
-  const onEnd = e=>{
-    if(startY == null || e.pointerId !== pointerId) return;
-    // 下まで引き下げたら閉じる
-    if(startH + (startY - e.clientY) < 120){ composeHeight = null; document.documentElement.style.removeProperty('--compose-h'); closeCompose(); }
-    startY = null;
-  };
-  areas.forEach(el=>{
-    el.addEventListener('pointerdown', onDown);
-    el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerup', onEnd);
-    el.addEventListener('pointercancel', onEnd);
-  });
-}
-document.querySelectorAll('.compose').forEach(enableComposeDrag);
-window.addEventListener('resize', applyComposeHeight);
 
 // ---------- 長押しボタン ----------
 const HOLD_MS = 1500;
 
-// 長押しで実行するボタン（商品削除と同じ見た目）。onDone(reset) の reset で元に戻せる
+// 長押しで実行するボタン。onDone(reset) の reset で元に戻せる
 function makeHoldButton(label, onDone){
   const span = h('span', {}, label);
   const btn = h('button', {type:'button', class:'hold-btn'}, h('div', {class:'fill'}), span);
@@ -95,12 +49,23 @@ function makeHoldButton(label, onDone){
   return btn;
 }
 
+// ---------- 個数の入力欄（−・数字・＋） ----------
+function numberStepper(value, label = '個数'){
+  const input = h('input', {type:'number', value, inputMode:'numeric', 'aria-label':label});
+  const add = d=>{ input.value = Math.max(0, (Number(input.value) || 0) + d); };
+  return {input, el:h('div', {class:'stepper num'},
+    h('button', {type:'button', 'aria-label':'減らす', onclick:()=>add(-1)}, icon('minus', 18, 2.6)), input,
+    h('button', {type:'button', 'aria-label':'増やす', onclick:()=>add(1)}, icon('plus', 18, 2.6)))};
+}
+
 // ---------- 編集用のシート ----------
-// タグ管理・商品の編集・やることの編集で共通に使う、画面の大部分を覆うシート
-// tm.sheet はどのデータの画面か（stock / todo）。タグ管理と色分けに使う
+// 編集・確認・撮影・設定で共通に使う、画面の大部分を覆うシート
+// tm.sheet はどのデータの画面か（撮影中かの判定に使う）
 // tm.busy の間（保存・削除の通信中）は閉じられないようにする
 const tm = {sheet:null, stack:[], busy:false};
 const tmBackdrop = document.getElementById('tm-backdrop');
+const tmSheet = tmBackdrop.querySelector('.sheet');
+const tmHead = tmBackdrop.querySelector('.tm-head');
 const tmBody = document.getElementById('tm-body');
 const tmFoot = document.getElementById('tm-foot');
 const tmTitle = document.getElementById('tm-title');
@@ -108,16 +73,21 @@ const tmBack = document.getElementById('tm-back');
 
 // シートを開いて最初の画面を表示する。view は画面を描く関数、args はその引数
 function openSheet(sheet, view, ...args){
+  hideToast(); // 前の操作の知らせが、シートのボタンに重ならないようにする
   tm.sheet = sheet;
   tm.stack = [];
   tmBackdrop.dataset.sheet = sheet;
   tmBackdrop.classList.add('show');
+  document.body.classList.add('sheet-open');
   tmShow(view, ...args);
 }
 function closeSheet(){
   if(tm.busy) return;
   tmBackdrop.classList.remove('show');
+  document.body.classList.remove('sheet-open');
 }
+const tmTop = ()=>tm.stack.length ? tm.stack[tm.stack.length - 1][0] : null; // いちばん上の画面
+const tmIsOpen = view=>tmBackdrop.classList.contains('show') && tmTop() === view;
 // 画面は「一覧 → タグ詳細 → 付与する行の選択」のように積み重ね、「戻る」で1つ前に戻る
 // 奥へ進むときは中身と題名が右から入り、戻るときは右へ出る（js/motion.js の swapContent）
 function tmShow(view, ...args){
@@ -134,7 +104,19 @@ function tmRender(dir = 0){
     tmBody.scrollTop = 0;
     tmBack.style.visibility = tm.stack.length > 1 ? 'visible' : 'hidden';
     view(...args);
+    tmFit(view, dir);
   });
+}
+// 短い画面（view.short）はシートを中身の高さに、ほかは画面いっぱい近くまでの高さにする
+function tmFit(view, dir){
+  tmSheet.style.transition = dir ? '' : 'none';
+  const last = tmBody.lastElementChild;
+  const full = tmBackdrop.clientHeight;
+  const need = view.short && last ? tmHead.offsetHeight + last.offsetTop + last.offsetHeight + tmFoot.offsetHeight + 56 : 0;
+  const short = need > 0 && need < full * .8;
+  tmSheet.style.height = short ? `calc(${Math.ceil(need)}px + var(--safe-bottom))` : '';
+  document.documentElement.style.setProperty('--foot-h', (short ? Math.ceil(need) : tmFoot.offsetHeight) + 'px'); // 「取り消す」の帯と知らせを、下のボタンの上に出す（低いシートでは、シートの上）
+  if(!dir){ void tmSheet.offsetHeight; tmSheet.style.transition = ''; }
 }
 tmBack.addEventListener('click', ()=>{ if(!tm.busy && tm.stack.length > 1){ tm.stack.pop(); tmRender(-1); } });
 document.getElementById('tm-close').addEventListener('click', closeSheet);

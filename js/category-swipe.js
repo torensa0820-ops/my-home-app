@@ -1,4 +1,4 @@
-// 左右のスワイプでカテゴリを切り替える部品（在庫・やることのカテゴリのタブ。クーポンの一覧と候補のページのめくりにも使う）
+// 左右のスワイプでカテゴリを切り替える部品（在庫の種類、買い物の店、やることの絞り込み、予定の月）
 // 右へ動かすと前のカテゴリ、左へ動かすと次のカテゴリにする（端のカテゴリから先へは進まない）
 // 右へは画面の左端から CAT_SWIPE_ZONE の幅、左へは右端から CAT_SWIPE_ZONE の幅の中で始めればよい（真ん中あたりはどちらへも動かせる）
 // 中身は指に少しだけついて動き、離したら js/motion.js の slideContent で入れ替える。届かなければ元の位置へ戻す
@@ -12,7 +12,7 @@ const CAT_SWIPE_FLICK = 0.5;         // 指を離したとき、この速さ（p
 const CAT_SWIPE_FOLLOW = 0.3;        // 中身が指についてくる割合
 const CAT_SWIPE_END_FOLLOW = 0.1;    // 端のカテゴリから先へ動かしたときに、中身が指についてくる割合
 // ここから始めた指はスワイプにしない（横にスクロールする行や、下から出るパネル、入力欄）
-const CAT_SWIPE_IGNORE = '.cat-tabs, .filter-chips, .compose, input, textarea, select, .hold-btn';
+const CAT_SWIPE_IGNORE = '.x-scroll, input, textarea, select, .hold-btn';
 
 // container：指を受ける要素
 // opts.canStart()：スワイプを始めてよいか

@@ -19,7 +19,7 @@ const CASES = [
   { name: '月末の計算（31日のない月）', args: chore, file: 'gas/chore-rule.js', from: 'Math.min(day, last)', to: 'day', expect: '毎月31日：2月は末日' },
   { name: '月の最後の日の計算', args: chore, file: 'gas/chore-rule.js', from: 'd.getMonth() + 1, 0).getDate()', to: 'd.getMonth() + 1, 0).getDate() - 1', expect: '毎月末日：うるう年' },
   { name: '買う目安の判定', args: shared, file: 'gas/shared.js', from: 'g.total <= g.reorderAt', to: 'g.total < g.reorderAt', expect: '合計が目安と同じ' },
-  { name: '一覧が空になる', args: screen, file: 'js/stock.js', from: 'const all = groupStock();', to: 'const all = [];', expect: '在庫：偽のデータが一覧に出ている' },
+  { name: '一覧が空になる', args: screen, file: 'js/stock.js', from: 'const all = groupStock();', to: 'const all = [];', expect: '在庫（食品）：偽のデータが一覧に出ている' },
   { name: 'JavaScript のエラー', args: screen, file: 'js/app-key.js', from: '\ndrawAppKey();', to: '\ndrawAppKey();\nsetTimeout(()=>noSuchFunction());', expect: 'JavaScript のエラーがない' },
   { name: '差し替えから漏れた GAS への通信', args: screen, file: 'js/main.js', from: '\nrenderThumb();\n', to: "\nrenderThumb();\nfetch(GAS_URL + '?action=getAll').catch(()=>{});\n", expect: '差し替えから漏れた通信がない' },
   { name: '献立の日がシートに届かない', args: mealScreen, file: 'js/meal.js', from: 'mealSet(m, {...extra, date, status:MEAL_PLANNED},', to: 'mealSet(m, {...extra, status:MEAL_PLANNED},', expect: '日を選ぶ：date と status が送られる' },

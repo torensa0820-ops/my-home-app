@@ -1,15 +1,13 @@
-// 予定タブ：共有カレンダー（Googleカレンダー）の月のマス目と、マスのタップで開く週の一覧。予定の追加・編集・削除、ラベルの管理
+// 予定タブ：共有カレンダー（Googleカレンダー）の月のマス目と、その下の1日1行の一覧。予定の追加・編集・削除、ラベルの管理
 // 予定の本体は Googleカレンダー（GAS の getCalendar で期間ごとに読む。書き込みは calendar）。ラベルは「予定ラベル」シート（起動時の getAll の calendarLabels）
-// 期限のあるやること（js/reminder.js の todo.items）も重ねて出す（月のマスは白抜きの丸、週の一覧は右端の丸で完了。行のタップでやることの編集シート）
-// 夕飯（js/meal.js）は週の一覧にだけ、予定・やることの下に出す（「ほか n件」には数えず、たたんでいても見える）
-// 月：タブバーの上までの高さに5週を同じ大きさのマスで並べる（6週ある月は、上下のスクロールで1週目か6週目を見る）。月は ‹ › と左右のスワイプで変える
-//   マスを短くタップでその週の週の一覧を開き、長押しでその日の予定の追加
-// 週：やることのリストと同じく右から重ねて開く（js/nav-stack.js。戻るボタンか、左端から右へのスワイプで月に戻る）
-//   1日1行で、前後の週と切れ目なく上下にスクロールする。行の高さは3件分を最小に、名前の折り返しに合わせて伸びる。多い日は省略してタップで広げる。長押しでその日の予定の追加
-// 読み込みは表示中の月（週の一覧を開いていれば、見えている日の月も）の前後1か月のうち、まだ読んでいない月を取り、取った月は覚えておく
+// 月のマス目：予定・やることのある日に点を1つ出す。タップでその日の行へ、長押しでその日の予定の追加。月は ‹ › と左右のスワイプで変える
+// 一覧：左に日付、真ん中に予定と期限のあるやること（四角で完了、名前で編集）、右に夕飯（js/meal.js）
+//   前後の週と切れ目なく上下にスクロールする。いちばん上に見えている日が「選んでいる日」（cal.sel）で、月のマス目もそれに合わせる
+//   多い日は省略してタップで広げる。長押しでその日の予定の追加
+// 読み込みは表示中の月の前後1か月のうち、まだ読んでいない月を取り、取った月は覚えておく
 // 保存は返事を待たずに画面へ先に出し、失敗したら戻す（シートは閉じずに入力を残す）
+// きょうの画面（js/today.js）も、ここで読んだ予定を使う（calRender で一緒に描き直す）
 
-const CAL_INFO = {title:'予定', sub:'タップで週を開く・長押しで予定を追加'};
 const CAL_LABEL_KEY = 'kurashilog.calLabel';   // 最後に使ったラベル
 const CAL_AUTHOR_KEY = 'kurashilog.calAuthor'; // 最後に選んだ「入れた人」
 const CAL_AUTHORS = ['れん', 'あず'];
@@ -17,14 +15,11 @@ const CAL_RECURRENCES = ['なし', '毎日', '毎週', '毎月', '毎年'];
 const CAL_RECUR_OTHER = 'その他';
 const CAL_RELOAD_MS = 60000; // タブを開いたとき、最後の読み込みからこれ以上たっていれば読み直す
 const CAL_LONG_PRESS_MS = 500;
-// 月のマス目：一度に見せる週の数と、マスの日付の行・予定1行の高さ（css/style.css の .cal-dh・.cal-item と合わせる）
-const CAL_ROWS = 5, CAL_HEAD_H = 20, CAL_LINE_H = 15;
-// 週の一覧：1日の行に出す件数（多い日は1件減らして「ほか n件」）と、行の最小の高さ（名前が折り返せばそれより伸びる）
-// （css/style.css の .cal-witems と合わせる：上の線 1px＋上下の余白 6px×2＋1行の件 21px×3＋間 2px×2）
-const CAL_W_SHOW = 3, CAL_W_ROW_H = 80;
-const CAL_W_SPAN = 26;   // 週の一覧に並べる週の数（開いた週の前後それぞれ）。端に近づいたら、この数ずつ足す
-const CAL_W_EDGE = 1500; // 端からこの距離（px）まで来たら週を足す
-const CAL_HN_FONT = 9, CAL_HN_MIN_FONT = 6; // 週の一覧の祝日名の文字の大きさ（行に入りきらなければ、入るまで小さくする）
+const CAL_GRID_DAYS = 42; // 月のマス目に並べる日数（6週。月によって高さが変わらないようにする）
+const CAL_SHOW = 3;       // 一覧の1日の行に出す件数（多い日は1件減らして「ほか n件」）
+const CAL_SPAN = 8;       // 一覧に並べる週の数（選んでいる日の前後それぞれ）。端に近づいたら、この数ずつ足す
+const CAL_EDGE = 900;     // 端からこの距離（px）まで来たら週を足す
+const CAL_JUMP_MS = 900;  // 日を選んでなめらかに動かしている間、選んだ日を変えずに待つ長さの上限
 // Googleカレンダーの予定の色（colorId → 色と名前）。ラベルのない予定はカレンダーの色（グレー）
 const CAL_COLORS = {
   1:['#7986CB', 'ラベンダー'], 2:['#33B679', 'セージ'], 3:['#8E24AA', 'ブドウ'], 4:['#E67C73', 'フラミンゴ'],
@@ -32,13 +27,13 @@ const CAL_COLORS = {
   9:['#3F51B5', 'ブルーベリー'], 10:['#0B8043', 'バジル'], 11:['#D50000', 'トマト'],
 };
 const CAL_NO_LABEL_COLOR = '#8A929C';
-const CAL_DARK_TEXT = ['5']; // 帯の文字を暗くする色（明るい色）
 
 // events：予定の id → 予定。loaded：読み込んだ月（"2026-11"）。pending：読み込み中の月 → Promise
-// rowH：月のマスの高さ（タブを開いて測るまでは仮の値）。monthFocus：月を描くときに見せる日（6週ある月で6週目なら下までスクロールする）
-// wk：開いている週の一覧（閉じていれば null）
+// sel：選んでいる日（一覧のいちばん上の日）。year・month：表示中の月（sel の月）
+// from・weeks：一覧に並べている最初の日（日曜）と週の数。open：広げている日。jump：なめらかに動いて向かっている日
 const cal = {labels:[], events:new Map(), holidays:new Map(), loaded:new Set(), pending:new Map(),
-  year:new Date().getFullYear(), month:new Date().getMonth(), rowH:90, monthFocus:todayStr(), wk:null, error:null, lastLoad:0, seq:0};
+  sel:todayStr(), year:new Date().getFullYear(), month:new Date().getMonth(), from:null, weeks:0, open:new Set(), jump:null, frame:0,
+  error:null, lastLoad:0, seq:0};
 
 // ---------- 日付の小さな関数 ----------
 const calPad = n=>String(n).padStart(2, '0');
@@ -80,20 +75,8 @@ function calLoadPref(key){ try { return localStorage.getItem(key) || ''; } catch
 function calSavePref(key, v){ try { localStorage.setItem(key, v || ''); } catch(_){} }
 
 // ---------- 読み込み ----------
-// 読みたい月：表示中の月の前後1か月と、週の一覧で見えている日の月の前後1か月
-function calWantedMonths(){
-  const keys = new Set([-1, 0, 1].map(n=>calMonthKey(cal.year, cal.month + n)));
-  const r = calWeekVisible();
-  if(r){
-    const last = calMonthKey(r[1].getFullYear(), r[1].getMonth() + 1);
-    for(let m = -1; ; m++){
-      const k = calMonthKey(r[0].getFullYear(), r[0].getMonth() + m);
-      keys.add(k);
-      if(k >= last) break;
-    }
-  }
-  return [...keys].sort();
-}
+// 読みたい月：表示中の月の前後1か月（一覧の下のほうに見える翌月の日も入る）
+function calWantedMonths(){ return [-1, 0, 1].map(n=>calMonthKey(cal.year, cal.month + n)); }
 function calNextMonth(k){ const d = calParse(`${k}-01`); return calMonthKey(d.getFullYear(), d.getMonth() + 1); }
 // 読みたい月のうち、まだ読んでいない月を読む（続いている月は6か月までまとめて1回で読む）
 function calEnsure(){
@@ -121,7 +104,7 @@ function calFetch(keys){
     })
     .catch(err=>{
       cal.error = err;
-      if(calTabActive()) toastError('予定：' + errMsg(err));
+      if(activeTab() === 'cal') toastError('予定：' + errMsg(err));
     })
     .finally(()=>{
       keys.forEach(k=>{ if(cal.pending.get(k) === p) cal.pending.delete(k); });
@@ -149,42 +132,51 @@ function calReloadVisible(){
   cal.loaded.clear();
   calEnsure();
 }
-// 起動時の読み込みに失敗したとき（main.js から呼ぶ）
-function calShowLoadError(err){
-  cal.error = err;
-  calRender();
-}
-// タブを開いたとき（main.js から呼ぶ）。開いているタブをもう一度押したら、週の一覧を閉じて今日の月に戻る
-function calTabShown(again){
-  if(again){
-    // 先に週の一覧を外しておく（閉じる動きの間に、週の一覧が後ろの月を見ていた週の月に戻さないように）
-    if(calStack.depth() > 1){ cal.wk = null; calStack.pop(); }
-    calGoToday();
-  }
+// 予定を読む：最後の読み込みから時間がたっていれば読み直し、そうでなければ足りない月だけ読む
+function calRefresh(){
   if(Date.now() - cal.lastLoad > CAL_RELOAD_MS && !cal.pending.size) calReloadVisible();
   else calEnsure();
-  calRender();
-  mealTabShown();
-  loadReminders(); // やることも重ねて出すので、やることタブと同じく読み直す
 }
-function calTabActive(){
-  const b = document.querySelector('nav.tabbar button.active');
-  return !!b && b.dataset.tab === 'cal';
+// タブを開いたとき（js/main.js から呼ぶ）。開いているタブをもう一度押したら、今日に戻る
+function calTabShown(again){
+  if(again) calGo(todayStr(), true);
+  calRefresh();
+  mealTabShown();
+  loadReminders(); // やることも出すので読み直す
 }
 
-// ---------- 月の移動 ----------
-// focus：月を描くときに見せる日（なければ、今日がその月にあれば今日）
-function calSetMonth(y, m, focus = null){
-  const d = new Date(y, m, 1);
-  cal.year = d.getFullYear();
-  cal.month = d.getMonth();
-  const t = todayStr();
-  cal.monthFocus = focus || (t.slice(0, 7) === calMonthKey(cal.year, cal.month) ? t : null);
-  calEnsure();
-  calRender();
+// ---------- 日・月の移動 ----------
+function calSelect(k){
+  cal.sel = k;
+  cal.year = Number(k.slice(0, 4));
+  cal.month = Number(k.slice(5, 7)) - 1;
 }
-function calShiftMonth(dir){ calSetMonth(cal.year, cal.month + dir); }
-function calGoToday(){ const d = new Date(); calSetMonth(d.getFullYear(), d.getMonth(), todayStr()); }
+// k の日を一覧のいちばん上に出す（並べている範囲の外や端なら、k を真ん中に並べ直す）
+function calGo(k, smooth = false){
+  const n = calDayIndex(k);
+  const far = n < 7 || n + 21 > cal.weeks * 7;
+  if(far){ calSetRange(k); cal.open.clear(); }
+  calSelect(k);
+  // 並べ直したときと、遠いときは、すぐに出す（なめらかに動かすと時間がかかる）
+  const near = !far && Math.abs(calRowOf(k).offsetTop - calPage.body.scrollTop) <= calPage.body.clientHeight * 2;
+  cal.jump = k;
+  clearTimeout(calGo._t);
+  if(smooth && near && motionMs()){
+    calRenderMonth();
+    calPage.body.scrollTo({top:calRowOf(k).offsetTop, behavior:'smooth'});
+    calGo._t = setTimeout(()=>{ cal.jump = null; }, CAL_JUMP_MS);
+  } else {
+    calRenderMonth();
+    calRenderList();
+    cal.jump = null;
+  }
+  calEnsure();
+}
+// 隣の月にする（今日のある月なら今日、ほかの月は1日を選ぶ）
+function calShiftMonth(dir){
+  const mk = calMonthKey(cal.year, cal.month + dir);
+  calGo(todayStr().slice(0, 7) === mk ? todayStr() : `${mk}-01`);
+}
 
 // ---------- その日の予定・やること ----------
 // 予定の並び：終日 → 開始の早い順 → タイトル
@@ -205,8 +197,6 @@ function calEventsByDay(from, to){
   map.forEach(xs=>xs.sort(calEventOrder));
   return map;
 }
-// 予定を帯で出すか（終日の予定と、日をまたぐ予定）
-function calIsBar(ev){ return ev.allDay || calEndDay(ev) > calStartDay(ev); }
 
 // 期限のあるやること（from〜to の日）：日付 → [{i, list, due, late, future}]
 // まだ終わっていない行（くり返しは次の回）を期限の日に出す。期限切れは今日に出す。くり返し（完了から N 日後を除く）は先の回も future として出す
@@ -227,7 +217,7 @@ function calTodoMap(from, to){
     const rule = todoRule(i);
     if(!rule || rule.type === 'afterDone') return;
     let d = due;
-    // 週の一覧は1年ほど並べるので、毎日のくり返しでも足りる回数まで出す
+    // 一覧は長く並べるので、毎日のくり返しでも足りる回数まで出す
     for(let n = 0; n < 400; n++){
       d = choreNext(rule, d, null);
       if(!d) break;
@@ -241,164 +231,69 @@ function calTodoMap(from, to){
 }
 
 // ---------- 描画 ----------
-const calView = document.getElementById('cal-view');
-const calMonthPage = h('div', {class:'cal-month-page'});
-// 週の一覧は、やることのリストと同じく右から重ねる（戻るボタンか、左端から右へのスワイプで月に戻る）
-const calStack = createNavStack(calView, calMonthPage, {onPop:()=>{ cal.wk = null; }});
+// 月のマス目は動かさず、下の一覧だけがスクロールする
+const calPage = makePage('cal-page');
+const calHead = h('div'), calGrid = h('div', {class:'cal-month', id:'cal-month'}), calListHead = h('div', {class:'cal-lhead'}), calStatus = h('div');
+calPage.top.append(calHead, calGrid, calListHead, calStatus);
+document.getElementById('cal-panel').append(calPage.el);
 
-// やることが変わったとき（js/reminder.js の renderTodo から呼ぶ）
-function calTodosChanged(){ calRender(); }
-
+// 予定・やること・夕飯が変わったとき：予定タブと、きょう、開いているシートの日のチップを描き直す
 function calRender(){
-  if(!calView) return;
   calRenderMonth();
-  if(cal.wk) calRenderWeek();
+  calRenderList();
+  renderToday();
   mealDrawDays();
 }
 
 // ---------- 月のマス目 ----------
-function calMonthEl(){ return document.getElementById('cal-month'); }
-function calWeeksEl(){ const m = calMonthEl(); return m ? m.querySelector('.cal-weeks') : null; }
-function calGridStart(){ return calWeekStart(new Date(cal.year, cal.month, 1)); }
-// 並べる週の数（5週。6週にかかる月は6週で、6週目は下にスクロールして見る）
-function calMonthWeeks(){
-  const first = new Date(cal.year, cal.month, 1);
-  const days = new Date(cal.year, cal.month + 1, 0).getDate();
-  return Math.max(CAL_ROWS, Math.ceil((first.getDay() + days) / 7));
-}
 function calRenderMonth(){
-  const gridStart = calGridStart();
-  const weeks = calMonthWeeks();
-  const todos = calTodoMap(calKey(gridStart), calKey(calAdd(gridStart, weeks * 7 - 1)));
+  const start = calWeekStart(new Date(cal.year, cal.month, 1));
+  const days = [...Array(CAL_GRID_DAYS)].map((_, n)=>calAdd(start, n));
+  const from = calKey(days[0]), to = calKey(days[days.length - 1]);
+  const events = calEventsByDay(from, to), todos = calTodoMap(from, to);
+  const shift = dir=>slideContent(dir, ()=>calGrid.querySelector('.cal-cells'), ()=>calShiftMonth(dir));
+  calHead.replaceChildren(pageHeader(`${cal.year}年${cal.month + 1}月`, {right:[
+    h('button', {type:'button', class:'cal-nav', 'aria-label':'前の月', onclick:()=>shift(-1)}, icon('left', 20)),
+    h('button', {type:'button', class:'cal-nav', 'aria-label':'次の月', onclick:()=>shift(1)}, icon('right', 20)),
+    headAdd('予定', ()=>calOpenEvent(null, cal.sel))]}));
+  // スワイプで動かしている要素（.cal-cells）は、入れ替えずに中身だけ描き直す
+  if(!calGrid.firstChild) calGrid.append(h('div', {class:'cal-wd'}, CHORE_WEEKDAYS.map(w=>h('span', {}, w))), h('div', {class:'cal-cells'}));
+  calGrid.querySelector('.cal-cells').replaceChildren(...days.map(d=>{
+    const k = calKey(d);
+    const evs = events.get(k) || [], tds = todos.get(k) || [];
+    const cls = ['cal-cell', d.getMonth() !== cal.month && 'other', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', calIsHoliday(k) && 'hol', k === todayStr() && 'today', k === cal.sel && 'sel'];
+    // 点は1日に1つ：予定があればその色、やることだけの日は灰色
+    const cell = h('button', {type:'button', class:cls.filter(Boolean).join(' '), 'data-k':k,
+      'aria-label':[calMd(k) + calHolidayName(k), evs.length ? `予定${evs.length}件` : '', tds.length ? `やること${tds.length}件` : ''].filter(Boolean).join('、')},
+      String(d.getDate()), h('span', {class:'cal-dot' + (evs.length || tds.length ? ' on' : ''), style:evs.length ? `background:${calColorOf(evs[0])}` : ''}));
+    calPress(cell, ()=>calGo(k, true), ()=>calOpenEvent(null, k));
+    return cell;
+  }));
+  calListHead.replaceChildren(h('span', {}, '予定・やること'),
+    cal.sel !== todayStr() ? h('button', {type:'button', class:'text-btn cal-today', onclick:()=>calGo(todayStr(), true)}, '今日') : '',
+    meal.ready ? h('span', {class:'cal-dinner'}, '夕飯') : '');
+  calPage.el.classList.toggle('no-meal', !meal.ready);
   const mk = calMonthKey(cal.year, cal.month);
-  const lines = Math.max(1, Math.floor((cal.rowH - CAL_HEAD_H - 2) / CAL_LINE_H)); // 1日に出せる行の数
-
-  const head = h('div', {class:'cal-head'},
-    h('button', {type:'button', class:'cal-nav', 'aria-label':'前の月', onclick:()=>slideContent(-1, calMonthEl, ()=>calShiftMonth(-1))}, '‹'),
-    h('div', {class:'cal-title'}, `${cal.year}年${cal.month + 1}月`),
-    h('button', {type:'button', class:'cal-nav', 'aria-label':'次の月', onclick:()=>slideContent(1, calMonthEl, ()=>calShiftMonth(1))}, '›'),
-    h('button', {type:'button', class:'edit-toggle cal-today', onclick:calGoToday}, '今日'),
-    h('button', {type:'button', class:'edit-toggle', onclick:()=>openSheet('cal', calLabelsView)}, '管理'));
-  const status = !cal.loaded.has(mk)
-    ? (cal.pending.has(mk)
-      ? h('p', {class:'cal-status'}, '予定を読み込み中…')
-      : cal.error ? calErrorStatus() : '')
-    : '';
-  const old = calWeeksEl();
-  const keep = old && old.dataset.month === mk ? old.scrollTop : 0;
-  const rows = h('div', {class:'cal-weeks', 'data-month':mk, style:`--cal-row-h:${cal.rowH}px`},
-    [...Array(weeks)].map((_, w)=>calWeekRow(calAdd(gridStart, w * 7), todos, lines)));
-  const month = h('div', {class:'cal-month', id:'cal-month'},
-    h('div', {class:'cal-wd'}, CHORE_WEEKDAYS.map(w=>h('span', {}, w))), rows);
-  calMonthPage.replaceChildren(head, status, mealBanner(), month);
-  // 見せたい日があれば、その日の週が見えるようにスクロールする（描き直しでは前の位置のまま）
-  // タブが隠れていて測れないときは、次に描くときまで覚えておく
-  rows.scrollTop = keep;
-  if(cal.monthFocus && rows.clientHeight){
-    calRevealMonthWeek(calParse(cal.monthFocus));
-    cal.monthFocus = null;
-  }
-  calMeasureMonth();
+  calStatus.replaceChildren(cal.loaded.has(mk) ? '' : cal.pending.has(mk) || boot.state === 'loading' ? h('p', {class:'cal-status'}, '予定を読み込み中…') : cal.error ? calErrorStatus() : '');
 }
 function calErrorStatus(){
   return h('div', {class:'cal-status error'}, `予定を読めませんでした（${errMsg(cal.error)}）`,
-    h('button', {type:'button', class:'text-btn', onclick:()=>{ cal.error = null; calEnsure(); mealTabShown(); }}, 'もう一度読み込む'));
-}
-// 6週ある月で、d の週が見えるようにする（6週目なら下まで、1週目なら上まで）
-function calRevealMonthWeek(d){
-  const el = calWeeksEl();
-  if(!el) return;
-  const i = Math.floor(Math.round((d - calGridStart()) / 864e5) / 7);
-  if(i >= CAL_ROWS) el.scrollTop = el.scrollHeight;
-  else if(i <= 0) el.scrollTop = 0;
-}
-// マスの高さ：週の並びの高さを5等分する。変わったら描き直す（タブを初めて開いたとき・画面の大きさが変わったとき）
-function calMeasureMonth(){
-  const el = calWeeksEl();
-  if(!el || !el.clientHeight) return;
-  const rowH = Math.floor(el.clientHeight / CAL_ROWS);
-  if(rowH !== cal.rowH && rowH > CAL_HEAD_H){
-    cal.rowH = rowH;
-    calRenderMonth();
-  }
+    h('button', {type:'button', class:'text-btn', onclick:()=>{
+      if(boot.state === 'error'){ loadAll(); return; } // 起動時のデータも読めていないなら、まとめて読み直す
+      cal.error = null;
+      calEnsure();
+      mealTabShown();
+    }}, 'もう一度読み込む'));
 }
 
-// 1週の行：終日・日をまたぐ予定は段（lane）に分けて帯で、時間のある予定とやることは空いている行に出す。入りきらない分は「+2」
-function calWeekRow(ws, todos, lines){
-  const days = [...Array(7)].map((_, i)=>calAdd(ws, i));
-  const keys = days.map(calKey);
-  const row = h('div', {class:'cal-week'});
-  const occ = keys.map(()=>new Set());
-  const hidden = keys.map(()=>0);
-  const events = [...cal.events.values()].filter(ev=>calStartDay(ev) <= keys[6] && calEndDay(ev) >= keys[0]);
-  events.filter(calIsBar)
-    .sort((a, b)=>calStartDay(a).localeCompare(calStartDay(b)) || calEndDay(b).localeCompare(calEndDay(a)) || (b.allDay - a.allDay) || a.start.localeCompare(b.start))
-    .forEach(ev=>{
-      const s = calStartDay(ev), e = calEndDay(ev);
-      const c0 = Math.max(0, keys.findIndex(k=>k >= s));
-      const c1 = e >= keys[6] ? 6 : keys.indexOf(e);
-      let lane = 0;
-      while(keys.slice(c0, c1 + 1).some((_, n)=>occ[c0 + n].has(lane))) lane++;
-      for(let c = c0; c <= c1; c++) occ[c].add(lane);
-      if(lane >= lines){ for(let c = c0; c <= c1; c++) hidden[c]++; return; }
-      const label = calLabelOf(ev);
-      const bar = h('div', {class:'cal-bar' + (ev.saving ? ' saving' : '') + (label && CAL_DARK_TEXT.includes(String(label.colorId)) ? ' dark' : ''),
-        style:`left:calc(${c0} * 100% / 7 + 1px);width:calc(${c1 - c0 + 1} * 100% / 7 - 2px);top:${CAL_HEAD_H + lane * CAL_LINE_H}px;background:${calColorOf(ev)}`}, ev.title);
-      row.append(bar);
-    });
-  days.forEach((d, i)=>{
-    const k = keys[i];
-    const cell = h('button', {type:'button', class:'cal-cell'});
-    if(d.getMonth() !== cal.month) cell.classList.add('other');
-    if(d.getDay() === 0) cell.classList.add('sun');
-    if(d.getDay() === 6) cell.classList.add('sat');
-    if(calIsHoliday(k)) cell.classList.add('hol');
-    if(k === todayStr()) cell.classList.add('today');
-    cell.setAttribute('aria-label', calMd(k) + calHolidayName(k));
-    // 日付は左上。祝日・記念日の名前は日付の右に出し、入らない分は切る
-    cell.append(h('span', {class:'cal-dh'}, h('i', {}, String(d.getDate())),
-      calHolidayName(k) ? h('small', {class:calIsHoliday(k) ? '' : 'obs'}, calHolidayName(k)) : ''));
-    const items = [
-      ...events.filter(ev=>!calIsBar(ev) && calStartDay(ev) === k).sort((a, b)=>a.start.localeCompare(b.start)).map(ev=>({ev})),
-      ...(todos.get(k) || []).map(t=>({t})),
-    ];
-    let line = 0, extra = hidden[i];
-    const placed = []; // [{el, line}]
-    items.forEach(it=>{
-      while(occ[i].has(line)) line++;
-      if(line >= lines){ extra++; return; }
-      const style = `top:${CAL_HEAD_H + line * CAL_LINE_H}px`;
-      const el = it.ev
-        ? h('span', {class:'cal-item' + (it.ev.saving ? ' saving' : ''), style}, h('span', {class:'cal-dot', style:`background:${calColorOf(it.ev)}`}), it.ev.title)
-        : h('span', {class:'cal-item todo' + (it.t.late ? ' late' : '') + (it.t.future ? ' future' : ''), style}, h('span', {class:'cal-ring'}), it.t.i.title);
-      cell.append(el);
-      placed.push({el, line});
-      line++;
-    });
-    // 入りきらない分は「+2」。最後の行が予定なら、その行を「+n」に置き換える（帯がある行なら右下に重ねる）
-    if(extra){
-      const last = placed.find(p=>p.line === lines - 1);
-      let top = null;
-      if(last){ last.el.remove(); extra++; top = last.line; }
-      else if(!occ[i].has(lines - 1)) top = lines - 1;
-      cell.append(top === null
-        ? h('span', {class:'cal-more'}, `+${extra}`)
-        : h('span', {class:'cal-item cal-more-line', style:`top:${CAL_HEAD_H + top * CAL_LINE_H}px`}, `+${extra}`));
-    }
-    calPress(cell, ()=>calOpenWeek(k), ()=>calOpenEvent(null, k));
-    row.append(cell);
-  });
-  return row;
-}
-
-// 短くタップで onTap(e)、長押しで onLong()（指を動かしたらどちらにもしない）。やることの完了の丸は押しても何もしない
+// 短くタップで onTap(e)、長押しで onLong()（指を動かしたらどちらにもしない）。やることの完了の四角は、押しても何もしない
 function calPress(el, onTap, onLong){
   let timer = 0, x0 = 0, y0 = 0, long = false;
   const clear = ()=>{ clearTimeout(timer); timer = 0; };
   el.addEventListener('pointerdown', e=>{
     long = false;
     clear();
-    if(e.target.closest('.cal-wcheck')) return;
+    if(e.target.closest('.cal-check')) return;
     x0 = e.clientX; y0 = e.clientY;
     timer = setTimeout(()=>{
       timer = 0;
@@ -412,135 +307,94 @@ function calPress(el, onTap, onLong){
   el.addEventListener('contextmenu', e=>e.preventDefault());
   el.addEventListener('click', e=>{
     if(long){ long = false; return; }
-    if(e.target.closest('.cal-wcheck')) return;
+    if(e.target.closest('.cal-check')) return;
     onTap(e);
   });
 }
 
-// ---------- 週の一覧 ----------
-// k の週を開く（月のマスのタップから）
-function calOpenWeek(k){
-  if(calStack.busy() || calStack.depth() > 1) return;
-  const ws = calWeekStart(calParse(k));
-  const scroll = h('div', {class:'cal-wscroll'});
-  const list = h('div', {class:'cal-wlist', style:`--cal-wrow-h:${CAL_W_ROW_H}px`});
-  scroll.append(list);
-  const title = h('div', {class:'cal-title cal-wtitle'});
-  const status = h('div', {class:'cal-wstatus'});
-  const banner = h('div', {class:'cal-wbanner'});
-  const page = h('div', {class:'cal-week-page'},
-    h('div', {class:'cal-head'},
-      h('button', {type:'button', class:'text-btn cal-back', onclick:()=>calStack.pop()}, '‹ 戻る'),
-      h('button', {type:'button', class:'cal-nav', 'aria-label':'前の週', onclick:()=>calWeekJump(-1)}, '‹'),
-      title,
-      h('button', {type:'button', class:'cal-nav', 'aria-label':'次の週', onclick:()=>calWeekJump(1)}, '›'),
-      h('button', {type:'button', class:'edit-toggle cal-today', onclick:()=>calWeekGo(calWeekStart(calParse(todayStr())), true)}, '今日'),
-      h('button', {type:'button', class:'edit-toggle', onclick:()=>openSheet('cal', calLabelsView)}, '管理')),
-    status, banner, scroll);
-  // from：並べている最初の日（日曜）。weeks：並べている週の数。open：広げている日。top：上の端に見えている週の日曜
-  // ready：スクロールの位置を決めたあと（それまでは、スクロールの位置から見出しや後ろの月を合わせない）
-  // origin：開いた週と、開いたときの月（その週を見ている間は、月をまたぐ週でも開いたときの月に戻る）
-  cal.wk = {page, scroll, list, title, status, banner, from:calAdd(ws, -7 * CAL_W_SPAN), weeks:CAL_W_SPAN * 2 + 1, open:new Set(), top:ws, frame:0, ready:false,
-    origin:{ws:calKey(ws), year:cal.year, month:cal.month}};
-  scroll.addEventListener('scroll', calWeekOnScroll, {passive:true});
-  calStack.push(page); // 画面に入れるところまではすぐ行う（動きは後から）
-  calRenderWeek();
-  cal.wk.ready = true;
-  calWeekGo(ws, false);
-  calEnsure();
+// ---------- 1日1行の一覧 ----------
+function calSetRange(k){
+  cal.from = calAdd(calWeekStart(calParse(k)), -7 * CAL_SPAN);
+  cal.weeks = CAL_SPAN * 2 + 1;
 }
+calSetRange(cal.sel);
+function calDayIndex(k){ return Math.round((calParse(k) - cal.from) / 864e5); }
+function calRowOf(k){ return calPage.body.children[calDayIndex(k)]; }
 
-// 並べている日の行をすべて描き直す（広げている日とスクロールの位置はそのまま）
-// prepended：前に週を足したとき（足した分だけ下へずらして、見ている位置を変えない）
-function calRenderWeek(prepended = false){
-  const w = cal.wk;
-  const days = w.weeks * 7;
-  const from = calKey(w.from), to = calKey(calAdd(w.from, days - 1));
-  const todos = calTodoMap(from, to);
-  const events = calEventsByDay(from, to);
-  const today = todayStr();
-  const top = w.scroll.scrollTop, before = w.scroll.scrollHeight;
-  w.list.replaceChildren(...[...Array(days)].map((_, n)=>{
-    const k = calKey(calAdd(w.from, n));
-    return calDayRow(k, events.get(k) || [], todos.get(k) || [], today);
+// 並べている日の行をすべて描き直す。上の行の高さが変わっても、見ている日の位置は変えない
+function calRenderList(){
+  const box = calPage.body;
+  const old = cal.jump ? null : box.querySelector(`[data-k="${cal.sel}"]`);
+  const gap = old ? box.scrollTop - old.offsetTop : 0; // 選んでいる日の行の上端から、どれだけスクロールしているか
+  const days = cal.weeks * 7;
+  const from = calKey(cal.from), to = calKey(calAdd(cal.from, days - 1));
+  const events = calEventsByDay(from, to), todos = calTodoMap(from, to);
+  box.replaceChildren(...[...Array(days)].map((_, n)=>{
+    const k = calKey(calAdd(cal.from, n));
+    return calDayRow(k, events.get(k) || [], todos.get(k) || []);
   }));
-  // 中身を入れ替えてもスクロールの位置は変わらない。前に足したときだけ、足した分ずらす（ずらさないときに位置を入れ直すと、なめらかなスクロールが止まる）
-  if(prepended) w.scroll.scrollTop = top + w.scroll.scrollHeight - before;
-  calFitHolidayNames(w.list);
-  calWeekSync();
-  w.status.replaceChildren(calWeekStatus());
-  w.banner.replaceChildren(mealBanner());
+  const top = calRowOf(cal.jump || cal.sel).offsetTop + gap;
+  if(Math.abs(box.scrollTop - top) > 0.5) box.scrollTop = top;
 }
-// 1日の行：左に日付（今日は丸）と曜日、その下に祝日名。右に予定（終日 → 時刻順）とやること、いちばん下に夕飯
-function calDayRow(k, events, todos, today){
-  const w = cal.wk;
+// 1日の行：左に日付と曜日、真ん中に祝日名・予定（終日 → 時刻順）・やること、右に夕飯
+function calDayRow(k, events, todos){
   const d = calParse(k);
-  const items = [...events.map(ev=>calWeekEvent(ev, k)), ...todos.map(calWeekTodo)];
-  const cut = items.length > CAL_W_SHOW;
-  const open = cut && w.open.has(k);
-  const list = h('div', {class:'cal-witems'});
-  const more = cut ? h('div', {class:'cal-wmore'}, `ほか${items.length - CAL_W_SHOW + 1}件`) : null;
-  const meals = mealWeekItems(k);
-  const fill = full=>list.replaceChildren(...(full || !cut ? items : [...items.slice(0, CAL_W_SHOW - 1), more]), ...meals);
-  fill(open);
+  const items = [...events.map(ev=>calListEvent(ev, k)), ...todos.map(calListTodo)];
+  const cut = items.length > CAL_SHOW;
+  const open = cut && cal.open.has(k);
   const hn = calHolidayName(k);
-  const row = h('div', {class:'cal-wrow' + (d.getDay() === 0 ? ' sun' : '') + (d.getDay() === 6 ? ' sat' : '') + (calIsHoliday(k) ? ' hol' : '')
-    + (k === today ? ' today' : '') + (open ? ' open' : ''), 'data-k':k, 'aria-label':calMd(k) + hn},
-    h('div', {class:'cal-wdate'},
-      h('div', {class:'cal-wnum'}, h('b', {}, String(d.getDate())), h('span', {}, CHORE_WEEKDAYS[d.getDay()])),
-      hn ? h('div', {class:'cal-whn' + (calIsHoliday(k) ? '' : ' obs')}, hn.replace(/\s+/g, '\n')) : ''),
-    list);
+  const list = h('div', {class:'cal-items'});
+  const more = cut ? h('span', {class:'cal-more'}, `ほか${items.length - CAL_SHOW + 1}件`) : null;
+  const none = cal.loaded.has(k.slice(0, 7)) ? h('span', {class:'cal-none'}, '予定なし') : '';
+  const fill = full=>list.replaceChildren(hn ? h('span', {class:'cal-hn' + (calIsHoliday(k) ? '' : ' obs')}, hn) : '',
+    ...(!items.length ? [hn ? '' : none] : full || !cut ? items : [...items.slice(0, CAL_SHOW - 1), more]));
+  fill(open);
+  const cls = ['cal-row', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', calIsHoliday(k) && 'hol', k === todayStr() && 'today', open && 'open'];
+  const row = h('div', {class:cls.filter(Boolean).join(' '), 'data-k':k},
+    h('div', {class:'cal-date'}, h('b', {}, String(d.getDate())), CHORE_WEEKDAYS[d.getDay()], d.getDate() === 1 ? h('small', {}, `${d.getMonth() + 1}月`) : ''),
+    list, meal.ready ? h('div', {class:'cal-meals'}, mealDayItems(k)) : '');
   row._cut = cut;
   row._fill = fill;
-  calPress(row, e=>calWeekTap(row, k, e), ()=>calOpenEvent(null, k));
+  calPress(row, e=>calRowTap(row, k, e), ()=>calOpenEvent(null, k));
   return row;
 }
-// 予定の1件：終日は色の帯、時間のある予定は色の線・時刻・タイトル。タップで編集
-function calWeekEvent(ev, k){
-  const label = calLabelOf(ev);
+// 予定の1件：色の線・時刻・タイトル。_open() で編集（きょうの画面でも使う）
+function calListEvent(ev, k){
   const title = ev.title || '（タイトルなし）';
-  let el;
-  if(ev.allDay){
-    const multi = calEndDay(ev) > calStartDay(ev);
-    el = h('div', {class:'cal-wit'},
-      h('span', {class:'cal-wpill' + (label && CAL_DARK_TEXT.includes(String(label.colorId)) ? ' dark' : ''), style:`background:${calColorOf(ev)}`},
-        title + (multi ? `（〜${calMdShort(calEndDay(ev))}）` : '')));
-  } else {
-    // 日をまたぐ予定は、最初の日に開始の時刻、最後の日に「〜終わりの時刻」、間の日は「〜」
-    const s = calStartDay(ev) === k ? calTime(ev.start) : '';
-    const t = s || (calEndDay(ev) === k ? `〜${calTime(ev.end)}` : '〜');
-    el = h('div', {class:'cal-wit'}, h('span', {class:'cal-wln', style:`background:${calColorOf(ev)}`}), h('span', {class:'cal-wtm'}, t), h('span', {class:'cal-wtt'}, title));
-  }
-  if(ev.saving) el.classList.add('saving');
+  const multi = calEndDay(ev) > calStartDay(ev);
+  // 日をまたぐ予定は、最初の日に開始の時刻、最後の日に「〜終わりの時刻」、間の日は「〜」
+  const time = ev.allDay ? '' : calStartDay(ev) === k ? calTime(ev.start) : calEndDay(ev) === k ? `〜${calTime(ev.end)}` : '〜';
+  const el = h('span', {class:'cal-ev' + (ev.saving ? ' saving' : '')},
+    h('i', {style:`background:${calColorOf(ev)}`}), time ? h('b', {}, time) : '',
+    h('span', {}, title + (ev.allDay && multi ? `（〜${calMdShort(calEndDay(ev))}）` : '')));
   el._open = ()=>{ if(!ev.saving) calOpenEvent(ev, k); };
   return el;
 }
-// やることの1件：右端の丸で完了（先の回は押せない）。タップで編集
-function calWeekTodo({i, list, due, late, future}){
-  const check = h('button', {type:'button', class:'cal-wcheck', disabled:!!future, 'aria-label':'完了にする',
+// やることの1件：左の四角で完了（先の回は押せない）。名前のタップで編集
+function calListTodo({i, list, due, late, future}){
+  const x = todoShown(i);
+  const check = h('button', {type:'button', class:'cal-check', disabled:!!future, 'aria-label':`${i.title}（完了にする）`,
     onclick:e=>{ e.stopPropagation(); todoTapCheck(i, list); }});
-  const time = todoTimed(i) && !late ? `${due.getHours()}:${calPad(due.getMinutes())}` : '';
-  const el = h('div', {class:'cal-wit todo' + (late ? ' late' : '') + (future ? ' future' : '')},
-    h('span', {class:'cal-wln'}), h('span', {class:'cal-wtm'}, time),
-    h('span', {class:'cal-wtt'}, i.title + (i.qty ? ` ${todoQtyText(i.qty)}` : '')), check);
+  const time = todoTimed(x) && !late ? `${due.getHours()}:${calPad(due.getMinutes())}` : '';
+  const el = h('span', {class:'cal-ev todo' + (late ? ' late' : '') + (future ? ' future' : '')}, check, time ? h('b', {}, time) : '',
+    h('span', {}, i.title + (i.qty ? ` ${todoQtyText(i.qty)}` : '')));
   el._open = ()=>openSheet('todo', tmTodoItemView, i, list);
   return el;
 }
-// 行のタップ：夕飯と「＋ 夕飯」は、たたんでいてもすぐ開く。省略している行はまず広げる。広げた行と省略のない行は、予定・やることのタップで編集、それ以外のところで（広げていれば）たたむ
-function calWeekTap(row, k, e){
-  const open = cal.wk.open.has(k);
-  const dinner = e.target.closest('.meal, .meal-add');
+// 行のタップ：夕飯は、たたんでいてもすぐ開く。省略している行はまず広げる。広げた行と省略のない行は、予定・やることのタップで編集、それ以外のところで（広げていれば）たたむ
+function calRowTap(row, k, e){
+  const dinner = e.target.closest('.dinner, .dinner-add');
   if(dinner){ dinner._open(); return; }
+  if(e.target.closest('.cal-meals')) return;
+  const open = cal.open.has(k);
   if(row._cut && !open){ calToggleRow(row, k, true); return; }
-  const it = e.target.closest('.cal-wit');
-  if(it && it._open){ it._open(); return; }
+  const it = e.target.closest('.cal-ev');
+  if(it){ it._open(); return; }
   if(open) calToggleRow(row, k, false);
 }
 // 行を広げる・たたむ（高さを動かす。たたむときは、縮み終わってから「ほか n件」にする）
-// 行の高さは名前の折り返しで日ごとに違うので、行き先の高さは、その中身にして測る
 function calToggleRow(row, k, open){
-  const w = cal.wk;
-  if(open) w.open.add(k); else w.open.delete(k);
+  if(open) cal.open.add(k); else cal.open.delete(k);
   const ms = motionMs();
   const from = row.offsetHeight;
   if(open){ row.classList.add('open'); row._fill(true); }
@@ -561,24 +415,9 @@ function calToggleRow(row, k, open){
   row.style.height = to + 'px';
   row._timer = setTimeout(done, ms);
 }
-// 祝日名は省略しない：行の高さに入りきらなければ、入るまで文字を小さくする（改行はしてよい）
-function calFitHolidayNames(root){
-  root.querySelectorAll('.cal-whn').forEach(el=>{
-    const room = CAL_W_ROW_H - el.offsetTop - 4;
-    let size = CAL_HN_FONT;
-    while(size > CAL_HN_MIN_FONT && (el.scrollHeight > room || el.scrollWidth > el.clientWidth)){
-      size -= 0.5;
-      el.style.fontSize = size + 'px';
-    }
-  });
-}
-// 見出しの週（月をまたいでもまたがなくても「12/6〜12/12」の形）
-function calWeekTitle(ws){
-  return `${calMdShort(calKey(ws))}〜${calMdShort(calKey(calAdd(ws, 6)))}`;
-}
 // 上の端に見えている行の番号
-function calWeekTopIndex(){
-  const rows = cal.wk.list.children, top = cal.wk.scroll.scrollTop;
+function calTopIndex(){
+  const rows = calPage.body.children, top = calPage.body.scrollTop;
   let lo = 0, hi = rows.length - 1;
   while(lo < hi){
     const mid = (lo + hi) >> 1;
@@ -586,89 +425,40 @@ function calWeekTopIndex(){
   }
   return lo;
 }
-// 週の一覧で見えている最初の日と最後の日（開いていなければ null）
-function calWeekVisible(){
-  const w = cal.wk;
-  if(!w) return null;
-  const s = w.scroll;
-  if(!s.clientHeight || !w.ready) return [w.top, calAdd(w.top, 6)];
-  const i0 = calWeekTopIndex();
-  const rows = w.list.children, bottom = s.scrollTop + s.clientHeight;
-  let i1 = i0;
-  while(i1 + 1 < rows.length && rows[i1 + 1].offsetTop < bottom) i1++;
-  return [calAdd(w.from, i0), calAdd(w.from, i1)];
-}
-// スクロールに合わせて、見出しの週と、後ろの月のマス目（戻ったときに見ていた週の月を出す）を合わせ、足りない月を読む
-function calWeekSync(){
-  const w = cal.wk;
-  if(!w || !w.ready || !w.scroll.clientHeight) return;
-  const ws = calWeekStart(calAdd(w.from, calWeekTopIndex()));
-  w.top = ws;
-  w.title.textContent = calWeekTitle(ws);
-  // 開いた週なら開いたときの月、ほかの週はその週の月（月をまたぐ週は、日の多い方の月）
-  const mid = calAdd(ws, 3);
-  const [y, m] = calKey(ws) === w.origin.ws ? [w.origin.year, w.origin.month] : [mid.getFullYear(), mid.getMonth()];
-  if(y !== cal.year || m !== cal.month){
-    cal.year = y;
-    cal.month = m;
-    cal.monthFocus = calKey(ws);
-    calRenderMonth();
-  } else calRevealMonthWeek(ws);
-  calEnsure();
-}
-function calWeekOnScroll(){
-  const w = cal.wk;
-  if(!w || w.frame) return;
-  w.frame = requestAnimationFrame(()=>{
-    w.frame = 0;
-    if(cal.wk !== w) return;
-    calWeekExtend();
-    calWeekSync();
+// スクロールに合わせて、選んでいる日と月のマス目を合わせ、端に近づいたら週を足す
+calPage.body.addEventListener('scroll', ()=>{
+  if(cal.frame) return;
+  cal.frame = requestAnimationFrame(()=>{
+    cal.frame = 0;
+    const box = calPage.body;
+    if(cal.jump){
+      const row = calRowOf(cal.jump);
+      if(row && Math.abs(row.offsetTop - box.scrollTop) > 2) return;
+      cal.jump = null;
+    }
+    const k = calKey(calAdd(cal.from, calTopIndex()));
+    if(k !== cal.sel){
+      const [y, m, wasToday] = [cal.year, cal.month, cal.sel === todayStr()];
+      calSelect(k);
+      if(y !== cal.year || m !== cal.month || wasToday || k === todayStr()){ calRenderMonth(); calEnsure(); }
+      else calGrid.querySelectorAll('.cal-cell').forEach(c=>c.classList.toggle('sel', c.dataset.k === k));
+    }
+    const before = box.scrollTop < CAL_EDGE, after = box.scrollHeight - box.scrollTop - box.clientHeight < CAL_EDGE;
+    if(!before && !after) return;
+    if(before) cal.from = calAdd(cal.from, -7 * CAL_SPAN);
+    cal.weeks += CAL_SPAN;
+    calRenderList();
   });
-}
-// 端に近づいたら週を足す
-function calWeekExtend(){
-  const w = cal.wk, s = w.scroll;
-  if(!w.ready || !s.clientHeight) return;
-  if(s.scrollTop < CAL_W_EDGE){
-    w.from = calAdd(w.from, -7 * CAL_W_SPAN);
-    w.weeks += CAL_W_SPAN;
-    calRenderWeek(true);
-  } else if(s.scrollHeight - s.scrollTop - s.clientHeight < CAL_W_EDGE){
-    w.weeks += CAL_W_SPAN;
-    calRenderWeek();
-  }
-}
-// ws の週を上の端に出す（並べている範囲の外なら、ws を真ん中に並べ直す）
-function calWeekGo(ws, smooth){
-  const w = cal.wk;
-  const n = Math.round((ws - w.from) / 864e5);
-  if(n < 0 || n >= w.weeks * 7){
-    w.from = calAdd(ws, -7 * CAL_W_SPAN);
-    w.weeks = CAL_W_SPAN * 2 + 1;
-    w.open.clear();
-    w.ready = false;
-    calRenderWeek();
-    w.ready = true;
-    calWeekGo(ws, false);
-    return;
-  }
-  // なめらかに動かすのは近いときだけ（遠いと時間がかかり、途中で週を足したり読み込んだりして止まることがある）
-  const top = w.list.children[n].offsetTop;
-  const near = Math.abs(top - w.scroll.scrollTop) <= w.scroll.clientHeight * 2;
-  w.scroll.scrollTo({top, behavior:smooth && near && motionMs() ? 'smooth' : 'auto'});
-  calWeekSync();
-}
-function calWeekJump(dir){ if(cal.wk) calWeekGo(calAdd(cal.wk.top, 7 * dir), true); }
-// 見えている日の月をまだ読んでいなければ「読み込み中…」か、読めなかった理由
-function calWeekStatus(){
-  const r = calWeekVisible();
-  if(!r) return '';
-  const ks = r.map(d=>calMonthKey(d.getFullYear(), d.getMonth()));
-  if(ks.every(k=>cal.loaded.has(k))) return '';
-  if(ks.some(k=>cal.pending.has(k))) return h('p', {class:'cal-status'}, '予定を読み込み中…');
-  return cal.error ? calErrorStatus() : '';
-}
+}, {passive:true});
+// 指で触ったら、なめらかに動いている途中でも、見えている日に合わせ始める
+['touchstart', 'wheel'].forEach(ev=>calPage.body.addEventListener(ev, ()=>{ cal.jump = null; }, {passive:true}));
+// 月の左右のスワイプ
+createCategorySwipe(calGrid, {
+  canStart:()=>true,
+  target:()=>calGrid.querySelector('.cal-cells'),
+  canStep:()=>true,
+  step:dir=>calShiftMonth(dir),
+});
 
 // ---------- 追加・編集のシート ----------
 function calOpenEvent(ev, day){
@@ -692,8 +482,7 @@ function calEventView(ev, day){
     }}, h('span', {class:'cal-swatch'}), name)));
 
   // 終日・開始・終了（開始を変えたら終了も同じだけずらす。終了が開始より前にならないようにする）
-  const allDay = h('input', {type:'checkbox', checked:ev ? ev.allDay : false});
-  allDay.setAttribute('switch', '');
+  const allDay = tmChoice(['時間を決める', '終日'], ev ? ev.allDay : false, ()=>syncAllDay());
   const sDate = h('input', {type:'date'}), sTime = h('input', {type:'time'});
   const eDate = h('input', {type:'date'}), eTime = h('input', {type:'time'});
   const toDate = (d, t)=>{ const x = calParse(d); if(t){ const [hh, mm] = t.split(':').map(Number); x.setHours(hh, mm, 0, 0); } return x; };
@@ -720,18 +509,18 @@ function calEventView(ev, day){
     sTime.value = `${calPad(t)}:00`;
     eTime.value = `${calPad(Math.min(23, t + 1))}:${t + 1 > 23 ? '59' : '00'}`;
   }
-  const startOf = ()=>allDay.checked ? calParse(sDate.value) : toDate(sDate.value, sTime.value);
-  const endOf = ()=>allDay.checked ? calParse(eDate.value) : toDate(eDate.value, eTime.value);
+  const startOf = ()=>allDay.value() ? calParse(sDate.value) : toDate(sDate.value, sTime.value);
+  const endOf = ()=>allDay.value() ? calParse(eDate.value) : toDate(eDate.value, eTime.value);
   let dur = endOf() - startOf();
   const onStart = ()=>{
-    if(!sDate.value || (!allDay.checked && !sTime.value)) return;
+    if(!sDate.value || (!allDay.value() && !sTime.value)) return;
     const e = new Date(startOf().getTime() + Math.max(0, dur));
-    if(allDay.checked) eDate.value = calKey(e); else fill(eDate, eTime, e);
+    if(allDay.value()) eDate.value = calKey(e); else fill(eDate, eTime, e);
   };
   const onEnd = ()=>{
-    if(!eDate.value || (!allDay.checked && !eTime.value)) return;
+    if(!eDate.value || (!allDay.value() && !eTime.value)) return;
     if(endOf() < startOf()){
-      if(allDay.checked) eDate.value = sDate.value;
+      if(allDay.value()) eDate.value = sDate.value;
       else fill(eDate, eTime, new Date(startOf().getTime() + 3600000));
     }
     dur = endOf() - startOf();
@@ -739,11 +528,10 @@ function calEventView(ev, day){
   [sDate, sTime].forEach(el=>el.addEventListener('change', onStart));
   [eDate, eTime].forEach(el=>el.addEventListener('change', onEnd));
   const syncAllDay = ()=>{
-    sTime.hidden = eTime.hidden = allDay.checked;
-    if(!allDay.checked && endOf() <= startOf()) fill(eDate, eTime, new Date(startOf().getTime() + 3600000));
+    sTime.hidden = eTime.hidden = allDay.value();
+    if(!allDay.value() && endOf() <= startOf()) fill(eDate, eTime, new Date(startOf().getTime() + 3600000));
     dur = endOf() - startOf();
   };
-  allDay.addEventListener('change', syncAllDay);
   syncAllDay();
 
   // 繰り返し（「その他」は Googleカレンダーで設定した、ここでは変えられない繰り返し）
@@ -765,7 +553,7 @@ function calEventView(ev, day){
   tmBody.append(
     field('タイトル', title),
     field('ラベル', labelChips),
-    h('label', {class:'check cal-switch'}, allDay, '終日'),
+    h('div', {class:'field'}, allDay.el),
     field('開始', h('div', {class:'pair'}, sDate, sTime)),
     field('終了', h('div', {class:'pair'}, eDate, eTime)),
     field('繰り返し', recur),
@@ -783,13 +571,13 @@ function calEventView(ev, day){
   tmFoot.append(series ? h('div', {class:'tm-pair'}, saveBtns) : saveBtns[0]);
   saveBtns.forEach(btn=>btn.addEventListener('click', ()=>{
     const fields = {
-      title:title.value.trim(), labelId, allDay:allDay.checked,
-      start:allDay.checked ? sDate.value : `${sDate.value}T${sTime.value}`,
-      end:allDay.checked ? eDate.value : `${eDate.value}T${eTime.value}`,
+      title:title.value.trim(), labelId, allDay:allDay.value(),
+      start:allDay.value() ? sDate.value : `${sDate.value}T${sTime.value}`,
+      end:allDay.value() ? eDate.value : `${eDate.value}T${eTime.value}`,
       recurrence:recur.value, author, location:location.value.trim(), memo:memo.value.trim(),
     };
     if(!fields.title){ toastError('タイトルを入れてください'); title.focus(); return; }
-    if(!sDate.value || !eDate.value || (!allDay.checked && (!sTime.value || !eTime.value))){ toastError('開始と終了の日時を入れてください'); return; }
+    if(!sDate.value || !eDate.value || (!allDay.value() && (!sTime.value || !eTime.value))){ toastError('開始と終了の日時を入れてください'); return; }
     if(fields.end < fields.start){ toastError('終了が開始より前になっています'); return; }
     calSave(ev, fields, btn.dataset.scope || '', saveBtns);
   }));
@@ -883,7 +671,7 @@ function calColorSelect(value){
   return sel;
 }
 function calLabelsView(){
-  tmTitle.textContent = 'ラベルの管理';
+  tmTitle.textContent = '予定のラベル';
   const ls = cal.labels;
   const name = h('input', {type:'text', placeholder:'例：旅行'});
   const color = calColorSelect('1');
@@ -923,15 +711,9 @@ function calLabelsView(){
       h('div', {class:'tm-inline'}, name, color, add),
       h('p', {class:'tm-note'}, '色は Googleカレンダーの予定の色（11色）から選びます。同じ色のラベルが2つあると、説明欄にラベル名のない予定は上のラベルになります。')),
     h('div', {class:'tm-section'},
-      h('h3', {}, 'ラベル（上から順に、予定の追加画面に並べます）'),
-      ls.length ? ls.map((l, n)=>h('div', {class:'todo-list-row' + (l.active ? '' : ' off')},
-        h('button', {type:'button', class:'tm-row', onclick:()=>tmShow(calLabelEditView, l)},
-          h('span', {class:'todo-dot', style:`background:${calColorOfId(l.colorId)}`}),
-          h('span', {class:'name'}, l.name),
-          h('span', {class:'count'}, [l.owner ? personName(l.owner) : '', l.active ? '' : '非表示'].filter(Boolean).join('・')),
-          h('span', {class:'chev'}, '›')),
-        h('button', {type:'button', class:'lot-remove', disabled:n === 0, 'aria-label':'上へ', onclick:()=>move(n, -1)}, '↑'),
-        h('button', {type:'button', class:'lot-remove', disabled:n === ls.length - 1, 'aria-label':'下へ', onclick:()=>move(n, 1)}, '↓')))
+      h('h3', {}, 'ラベル'),
+      ls.length ? ls.map((l, n)=>tmMoveRow({name:l.name, sub:[l.owner ? personName(l.owner) : '', l.active ? '' : '非表示'].filter(Boolean).join('・'),
+        color:calColorOfId(l.colorId), off:!l.active, first:n === 0, last:n === ls.length - 1, open:()=>tmShow(calLabelEditView, l), move:d=>move(n, d)}))
         : h('p', {class:'tm-note'}, 'ラベルがありません（GAS の setupCalendarLabels を実行してください）')));
 }
 function calLabelEditView(l){
@@ -976,12 +758,3 @@ function calLabelEditView(l){
   });
 }
 
-// ---------- 月の左右のスワイプと、マスの高さの測り直し ----------
-createCategorySwipe(calMonthPage, {
-  canStart:()=>calStack.depth() === 1 && !calStack.busy(),
-  target:calMonthEl,
-  canStep:()=>true,
-  step:dir=>calShiftMonth(dir),
-});
-if(window.ResizeObserver) new ResizeObserver(()=>calMeasureMonth()).observe(calMonthPage);
-calRender();

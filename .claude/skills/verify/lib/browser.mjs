@@ -156,6 +156,14 @@ async function newPage(cdp, { width, height, route, initScript }) {
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
     },
+    // マウスを押したまま points の順に動かして離す
+    async drag(points) {
+      const at = p => ({ x: p[0], y: p[1], button: 'left', buttons: 1, clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at(points[0]) });
+      for (const p of points.slice(1)) { await sleep(40); await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at(p) }); }
+      await sleep(120); // 止めてから離す（はじいたことにしない）
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at(points.at(-1)) });
+    },
     async screenshot(file) {
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(file, Buffer.from(data, 'base64'));

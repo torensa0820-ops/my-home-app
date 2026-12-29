@@ -1,4 +1,4 @@
-// タグ：チップでの選択、一覧の絞り込み、タグ管理（名称変更・一括削除・一括付与）
+// タグ：チップでの選択、タグ管理（名称変更・一括削除・一括付与）
 
 // タグのチップ選択（複数選択）＋新規タグ入力欄
 function createTagPicker(chipsId, inputId){
@@ -89,9 +89,9 @@ function categoryTagSync(picker, cats, tagsOf, allTags){
     picker.limit(uniqSorted(cs.flatMap(tagsOf)), 'このカテゴリで使っているタグはまだありません。入力欄に入れて追加できます。');
   };
 }
-// カテゴリが空のデータを出すタブ・候補の名前
+// カテゴリが空のデータを出す見出し・候補の名前
 const UNCATEGORIZED = '未分類';
-// カテゴリごとの件数を、タブの並び順の [{name, count}] にする
+// カテゴリごとの件数を、並び順の [{name, count}] にする
 // order にあるカテゴリはその順で先頭に、ほかは件数の多い順（同じなら五十音順）、「未分類」は最後
 function categoryCounts(cats, order = []){
   const counts = {};
@@ -101,189 +101,12 @@ function categoryCounts(cats, order = []){
     .sort((a, b)=>rank(a) - rank(b) || counts[b] - counts[a] || a.localeCompare(b, 'ja'))
     .map(name=>({name, count:counts[name]}));
 }
-// タグと、opts.tabs があればカテゴリの絞り込み
-// 一覧の上には「絞り込み」ボタンと選択中のタグだけを出し、候補は下から出るパネルに折り返して並べる
-// パネルは一覧に重ねて表示するので、選ぶとすぐ上の一覧に結果が反映される
-// opts.tabs = {id, storageKey}：id の要素にカテゴリのタブ（すべて・各カテゴリ）を出す。タブを押すとそのカテゴリだけを選び、
-// パネルではカテゴリを複数選べる（いずれかを含む）。選んだカテゴリは storageKey で端末に覚えておく
-// 条件は「選んだカテゴリのいずれか」かつ「タグの条件」
-function createFilterBar(barId, onChange, opts = {}){
-  const bar = document.getElementById(barId);
-  const section = bar.closest('.tab-panel');
-  const tabsWrap = opts.tabs ? document.getElementById(opts.tabs.id) : null;
-  const status = h('div', {class:'filter-status'});
-  bar.after(status);
-  const selected = new Set();
-  const selectedCats = new Set(loadCats());
-  let mode = 'any';
-  let tags = [];
-  let categories = []; // [{name, count}]（タブの並び順）
-  let total = 0;       // 「すべて」の件数
-  const clearAll = ()=>{ selected.clear(); selectedCats.clear(); changed(); };
-  // 「絞り込みを解除」：タグを外す。カテゴリを複数選んでいたら、それも外して「すべて」に戻す（1つならタブはそのまま）
-  const clearFilter = ()=>{ selected.clear(); if(selectedCats.size > 1) selectedCats.clear(); changed(); };
-
-  function loadCats(){
-    if(!opts.tabs) return [];
-    try {
-      const v = JSON.parse(localStorage.getItem(opts.tabs.storageKey) || '[]');
-      return Array.isArray(v) ? v.map(String) : [];
-    } catch(_){ return []; }
-  }
-  function saveCats(){
-    if(!opts.tabs) return;
-    try {
-      localStorage.setItem(opts.tabs.storageKey, JSON.stringify([...selectedCats]));
-    } catch(_){}
-  }
-  // 一覧の上に出す条件の数。タブで見えている1つのカテゴリは数えない
-  const condCount = ()=>selected.size + (selectedCats.size > 1 ? selectedCats.size : 0);
-
-  // ---- パネル ----
-  const search = h('input', {type:'search', class:'filter-search', placeholder:'タグを検索', oninput:()=>drawPanel()});
-  const modeSeg = h('div', {class:'seg'});
-  const cloud = h('div', {class:'chips filter-cloud'});
-  const catCloud = h('div', {class:'chips filter-cloud'});
-  const panel = h('div', {class:'compose', role:'dialog'},
-    h('div', {class:'compose-grip'}, h('span')),
-    h('div', {class:'compose-head'},
-      h('h2', {}, opts.tabs ? '絞り込む' : 'タグで絞り込む'),
-      h('button', {type:'button', class:'text-btn', onclick:closeCompose}, '閉じる')),
-    h('p', {class:'compose-hint'}, opts.tabs ? '選んだカテゴリ・タグのデータだけを一覧に表示します' : '選んだタグの付いたデータだけを一覧に表示します'),
-    h('div', {class:'compose-body'},
-      opts.tabs ? [
-        h('div', {class:'filter-label'}, 'カテゴリ（いずれかを含む）'),
-        h('p', {class:'tm-note filter-note'}, '一覧の上のタブはカテゴリを1つだけ選びます。ここでは複数のカテゴリを選べます。'),
-        catCloud,
-        h('div', {class:'filter-label'}, 'タグ')] : '',
-      h('div', {class:'filter-tools'}, search, modeSeg),
-      cloud,
-      h('div', {class:'filter-actions'},
-        h('button', {type:'button', class:'cancel-btn', onclick:clearAll}, '選択をすべて解除'),
-        h('button', {type:'button', class:'cancel-btn', onclick:()=>{ closeCompose(); openTagManager(); }}, 'タグを管理'))));
-  panel.dataset.kind = 'filter';
-  section.append(panel);
-  enableComposeDrag(panel);
-
-  const changed = ()=>{ saveCats(); draw(); onChange(); };
-  const toggle = (set, v)=>{ if(set.has(v)) set.delete(v); else set.add(v); changed(); };
-  function drawPanel(){
-    catCloud.innerHTML = '';
-    if(!categories.length) catCloud.append(h('p', {class:'tm-note'}, 'カテゴリはまだありません'));
-    categories.forEach(({name})=>catCloud.append(h('button', {type:'button', class:'chip cat' + (selectedCats.has(name) ? ' on' : ''), onclick:()=>toggle(selectedCats, name)}, name)));
-    modeSeg.innerHTML = '';
-    [['any', 'いずれかを含む'], ['all', 'すべてを含む']].forEach(([m, label])=>modeSeg.append(
-      h('button', {type:'button', class: mode === m ? 'on' : '', onclick:()=>{ if(mode !== m){ mode = m; changed(); } }}, label)));
-    cloud.innerHTML = '';
-    const q = search.value.trim().toLowerCase();
-    const shown = tags.filter(t=>!q || t.toLowerCase().includes(q));
-    if(!shown.length) cloud.append(h('p', {class:'tm-note'}, tags.length ? '該当するタグがありません' : 'タグはまだありません'));
-    shown.forEach(t=>cloud.append(h('button', {type:'button', class:'chip' + (selected.has(t) ? ' on' : ''), onclick:()=>toggle(selected, t)}, t)));
-  }
-  // ---- カテゴリのタブ（1行に並べ、はみ出したら横にスクロール）----
-  function drawTabs(){
-    if(!tabsWrap) return;
-    tabsWrap.replaceChildren();
-    if(!categories.length) return;
-    const tab = (label, n, on, onclick)=>h('button', {type:'button', class:'chip' + (on ? ' on' : ''), onclick}, label, h('span', {class:'n'}, String(n)));
-    tabsWrap.append(tab('すべて', total, !selectedCats.size, ()=>{ if(selectedCats.size){ selectedCats.clear(); changed(); } }));
-    categories.forEach(({name, count})=>tabsWrap.append(tab(name, count, selectedCats.has(name), ()=>{
-      if(selectedCats.size === 1 && selectedCats.has(name)) return;
-      selectedCats.clear();
-      selectedCats.add(name);
-      changed();
-    })));
-    // 選んでいるタブが横にはみ出していれば、タブの行だけを横にずらして見せる（一覧は縦にずらさない）
-    const on = tabsWrap.querySelector('.on');
-    const r = on.getBoundingClientRect(), w = tabsWrap.getBoundingClientRect();
-    if(r.left < w.left || r.right > w.right) tabsWrap.scrollLeft += r.left - w.left - 16;
-  }
-  // ---- 一覧の上のバー ----
-  function drawBar(){
-    bar.innerHTML = '';
-    const count = condCount();
-    const open = h('button', {type:'button', class:'filter-open' + (count ? ' on' : ''), onclick:()=>openCompose('filter')},
-      count ? `絞り込み（${count}）` : '絞り込み');
-    // 選択中のタグは×付きで並べ、タップで外せるようにする（カテゴリはタブで見える）
-    const chips = h('div', {class:'filter-chips'});
-    [...selected].forEach(t=>chips.append(h('button', {type:'button', class:'chip on', onclick:()=>toggle(selected, t)}, `${t} ×`)));
-    bar.append(open, chips, h('button', {type:'button', class:'filter-manage', onclick:()=>openTagManager()}, '管理'));
-    status.innerHTML = '';
-    if(count){
-      status.append(h('span', {class:'count'}),
-        selectedCats.size > 1 ? h('span', {}, `・カテゴリは${selectedCats.size}つのいずれか`) : '',
-        selected.size > 1 ? h('span', {}, mode === 'any' ? '・タグはいずれかを含む' : '・タグはすべてを含む') : '',
-        h('button', {type:'button', class:'clear', onclick:clearFilter}, '絞り込みを解除'));
-    }
-  }
-  function draw(){ drawTabs(); drawBar(); drawPanel(); }
-  // カテゴリの条件に合うか（カテゴリを選んでいなければすべて合う）
-  const matchesCategory = category=>!selectedCats.size || selectedCats.has(String(category ?? '').trim());
-  // タブの並び（すべて・各カテゴリ）で dir（1＝右、-1＝左）の隣のタブの位置。なければ -1
-  // カテゴリを複数選んでいるときは、どちらへ動かしても「すべて」にする
-  function stepIndex(dir){
-    if(!categories.length) return -1;
-    if(selectedCats.size > 1) return 0;
-    const i = selectedCats.size ? categories.findIndex(c=>selectedCats.has(c.name)) + 1 : 0;
-    const j = i + dir;
-    return j >= 0 && j <= categories.length ? j : -1;
-  }
-
-  return {
-    // タグ一覧を描き直す。名称変更・削除で無くなったタグは選択から外し、絞り込みを更新する
-    render(list){
-      tags = list;
-      const before = selected.size;
-      [...selected].forEach(t=>{ if(!tags.includes(t)) selected.delete(t); });
-      draw();
-      if(selected.size !== before) onChange();
-    },
-    // カテゴリのタブとパネルの候補を描き直す（opts.tabs のときだけ使う）
-    // list：[{name, count}]（この順にタブを並べる）、all：「すべて」の件数。無くなったカテゴリは選択から外す
-    renderCategories(list, all){
-      categories = list;
-      total = all;
-      const names = list.map(c=>c.name);
-      const before = selectedCats.size;
-      [...selectedCats].forEach(c=>{ if(!names.includes(c)) selectedCats.delete(c); });
-      if(selectedCats.size !== before) saveCats();
-      draw();
-      if(selectedCats.size !== before) onChange();
-    },
-    active(){ return selected.size > 0 || selectedCats.size > 0; },
-    // 選んでいるカテゴリ（「すべて」なら空）
-    categories(){ return [...selectedCats]; },
-    // 左右のスワイプでタブを1つずらす（js/category-swipe.js）
-    canStepCategory(dir){ return stepIndex(dir) >= 0; },
-    stepCategory(dir){
-      const j = stepIndex(dir);
-      if(j < 0) return;
-      selectedCats.clear();
-      if(j) selectedCats.add(categories[j - 1].name);
-      changed();
-    },
-    matchesCategory,
-    // 絞り込みの条件に合うか
-    matches(tagStr, category){
-      if(!matchesCategory(category)) return false;
-      if(!selected.size) return true;
-      const t = splitTags(tagStr);
-      return mode === 'all' ? [...selected].every(x=>t.includes(x)) : [...selected].some(x=>t.includes(x));
-    },
-    // 絞り込み結果の件数を表示する
-    setCount(text){ const el = status.querySelector('.count'); if(el) el.textContent = text; }
-  };
-}
-
 function tmTagCounts(){
   const counts = {};
   // 在庫は商品単位で数える（同じ商品のロットは1件）
   groupStock().forEach(g=>splitTags(g.tags).forEach(t=>counts[t] = (counts[t] || 0) + 1));
   return counts;
 }
-function openTagManager(){ openSheet('stock', tmListView); }
-
-document.querySelectorAll('[data-tag-manage]').forEach(b=>b.addEventListener('click', ()=>openTagManager()));
 
 // GASでタグを一括操作し、成功したら候補とカウントを読み込み直す
 function tagOp(payload){
@@ -317,8 +140,7 @@ function tmListView(){
     h('div', {class:'tm-section'},
       h('h3', {}, '登録済みのタグ'),
       tags.length
-        ? tags.map(t=>h('button', {type:'button', class:'tm-row', onclick:()=>tmShow(tmDetailView, t)},
-            h('span', {class:'name'}, t), h('span', {class:'count'}, `${counts[t]}件`), h('span', {class:'chev'}, '›')))
+        ? tags.map(t=>linkRow(t, '', ()=>tmShow(tmDetailView, t), {right:`${counts[t]}件`}))
         : h('p', {class:'tm-note'}, 'タグはまだありません'))
   );
 }
@@ -393,7 +215,7 @@ function tmAssignView(tag){
   if(!groups.length){ tmBody.append(h('p', {class:'tm-note'}, '商品がありません')); return; }
   groups.forEach(g=>{
     const tags = splitTags(g.tags);
-    const sub = [stockCategoryOf(g), g.location, tags.join(', ')].filter(Boolean).join(' ・ ');
+    const sub = [stockCategoryOf(g), g.location, ...tags].filter(Boolean).join('・');
     tmBody.append(makeRow(g.name, g.name, g.name, sub, tags.includes(tag)));
   });
 }

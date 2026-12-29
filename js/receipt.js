@@ -1,5 +1,5 @@
 // カメラ読み込み（レシート・クーポン・郵便物の撮影）：写真を縮めて GAS に送り、Google ドライブに保存する（読み取りは Claude が行う。即時の読み取りが有効なら数分後、そうでなければ毎晩 2:51）
-// ヘッダーのカメラのボタンから開く。長いレシート・通知は「続きを撮る」で同じ1件に写真を足す
+// タブバーの真ん中の「撮る」から開く。長いレシート・通知は「続きを撮る」で同じ1件に写真を足す
 // 撮影はカメラだけ（アルバムからは選ばない）。カメラで撮った写真は iPhone の「写真」アプリには保存されない
 // 郵便物は1枚撮るごとに「送る前に隠す」画面を出し、指で塗った四角を黒で画素に焼き込んでから送る
 
@@ -122,7 +122,7 @@ function uploadPhoto(kind, image, dir = 0){
 // ---------- 撮影の画面 ----------
 function tmCapture(){
   releaseRedact(); // 隠す画面から戻ったとき（戻る・撮り直す）は、塗る前の写真を捨てる
-  tmTitle.textContent = 'カメラ読み込み';
+  tmTitle.textContent = '撮る';
   const busy = capture.sending;
   const btn = (label, cls, onclick)=>h('button', {type:'button', class:cls, disabled:busy, onclick}, label);
   const cur = capture.current;
@@ -130,16 +130,19 @@ function tmCapture(){
   if(busy) tmBody.append(h('div', {class:'capture-status'}, '送信中…（写真を縮めて保存しています）'));
   if(cur){
     const what = cur.kind === RECEIPT_KIND_MAIL ? '長い通知' : '長いレシート';
+    const next = btn('続きを撮る', 'tm-btn tm-wide capture-main', ()=>sendPhoto(cur.kind));
+    next.prepend(icon('cam', 20));
     tmBody.append(
-      h('div', {class:'import-info'},
-        h('div', {class:'top'}, h('span', {}, cur.kind), h('b', {}, `${cur.count}枚`)),
-        h('div', {class:'sub'}, `送信済み。${what}は続きを撮ると、同じ1件にまとめます。`)),
-      btn('続きを撮る', 'tm-btn tm-wide capture-main', ()=>sendPhoto(cur.kind)),
+      h('div', {class:'capture-sent'},
+        h('b', {}, `${cur.kind}を送りました（${cur.count}枚）`),
+        h('span', {}, `${what}は続きを撮ると、同じ1件にまとめます。`)),
+      next,
       btn('終わる（別の1件を撮る）', 'cancel-btn', ()=>{ capture.current = null; tmRender(); }));
   } else {
     capture.leadBox = h('p', {class:'tm-note tm-lead'}); // 文は drawReceiptSummary で入れる（即時の読み取りが有効かで変わる）
-    tmBody.append(capture.leadBox);
     const kindBox = h('div', {class:'capture-kind'});
+    const open = btn('カメラを開く', 'capture-open', ()=>sendPhoto(capture.kind));
+    open.prepend(icon('cam', 42));
     const drawKinds = ()=>kindBox.replaceChildren(
       h('div', {class:'seg capture-seg', role:'radiogroup', 'aria-label':'撮影の種類'}, RECEIPT_KINDS.map(k=>h('button', {
         type:'button', role:'radio', class:capture.kind === k ? 'on' : '', 'aria-checked':String(capture.kind === k), disabled:busy,
@@ -148,9 +151,9 @@ function tmCapture(){
       capture.kind === RECEIPT_KIND_MAIL
         ? h('p', {class:'tm-note capture-hint'}, '役所・銀行などの大事な通知だけ。口座番号などは送る前に隠せます')
         : '',
-      btn('撮る', 'tm-btn tm-wide capture-main', ()=>sendPhoto(capture.kind)));
+      open);
     drawKinds();
-    tmBody.append(kindBox);
+    tmBody.append(kindBox, capture.leadBox);
   }
   capture.summaryBox = h('div', {class:'tm-section capture-summary'});
   tmBody.append(capture.summaryBox);
@@ -202,8 +205,8 @@ function tmRedact(){
   const sendBtn = h('button', {type:'button', class:'tm-btn capture-main'}, '送る');
   tmFoot.append(
     h('p', {class:'tm-note redact-note'}, '口座番号・マイナンバーなど、隠したい所を指でなぞって黒く塗ります。', count),
-    h('div', {class:'capture-pair'}, undoBtn, clearBtn),
-    h('div', {class:'capture-pair'}, retakeBtn, sendBtn));
+    h('div', {class:'tm-pair capture-pair'}, undoBtn, clearBtn, retakeBtn),
+    sendBtn);
 
   const pct = v=>`${(v * 100).toFixed(4)}%`;
   const place = (el, q)=>Object.assign(el.style, {left:pct(q.x), top:pct(q.y), width:pct(q.w), height:pct(q.h)});
@@ -365,27 +368,26 @@ function drawReceiptSummary(){
   const s = capture.summary;
   if(!s){ box.replaceChildren(h('p', {class:'tm-note'}, '最近撮った分を読み込み中…')); return; }
   box.replaceChildren(
-    h('h3', {}, `最近撮った分（${RECEIPT_RECENT_LABEL}・${s.recent.length}件）`),
+    sectionHead('最近撮った分', `${RECEIPT_RECENT_LABEL}・${s.recent.length}件`),
     h('p', {class:'tm-note tm-lead'}, receiptCountText(s)
       + 'タップすると、在庫・クーポンにどう反映したか（郵便物は読み取った内容）を見られます。'),
     ...s.recent.map(r=>{
       const status = String(r.status || '');
       const skip = status === '' ? h('button', {type:'button', class:'row-action', disabled:capture.sending,
         onclick:e=>{ e.stopPropagation(); skipReceiptPhoto(r, e.currentTarget); }}, '取り消す') : '';
-      return h('div', {class:'tm-row import-row receipt-row', role:'button', tabIndex:0, onclick:()=>{ if(!tm.busy) tmShow(tmReceiptDetail, r); }},
-        h('span', {class:'when'}, receiptWhen(r.uploadedAt)),
-        h('span', {class:'name'},
-          h('span', {}, `${r.kind || 'レシート'}・${r.count || 0}枚`),
-          h('small', {}, receiptDigest(r))),
-        skip || h('span', {class:'chev'}, '›'));
+      return h('div', {class:'link-row receipt-row', role:'button', tabIndex:0, onclick:()=>{ if(!tm.busy) tmShow(tmReceiptDetail, r); }},
+        h('span', {class:'main'},
+          h('span', {class:'t1'}, `${r.kind || 'レシート'}・${r.count || 0}枚`),
+          h('span', {class:'t2'}, [receiptWhen(r.uploadedAt), receiptDigest(r)].filter(Boolean).join('・'))),
+        skip || icon('right', 16));
     }));
 }
 
 // ---------- 撮影した1件の詳細：何がどこに反映されたか ----------
 const RECEIPT_DECISION_CLS = {自動追加:'auto', 確認:'confirm', 対象外:'skip'};
 // 在庫取込の status → いまの状態
-const STOCK_IMPORT_STATUS = {自動追加:'在庫に足しました', '':'確認待ち（在庫タブの「レシートから」）', added:'在庫に追加しました', dismissed:'「追加しない」にしました', undone:'取り消しました'};
-const COUPON_STATUS_LABEL = {'':'未使用（通知します）', 候補:'候補（クーポン一覧で確認）', used:'使った', dismissed:'不要', expired:'期限切れ'};
+const STOCK_IMPORT_STATUS = {自動追加:'在庫に足しました', '':'確認待ち（きょうの「確認待ち」）', added:'在庫に追加しました', dismissed:'「追加しない」にしました', undone:'取り消しました'};
+const COUPON_STATUS_LABEL = {'':'未使用（通知します）', 候補:'候補（きょうの「確認待ち」で確認）', used:'使った', dismissed:'不要', expired:'期限切れ'};
 
 // 在庫取込の行の個数と容量：「（2個・600g）」。どちらもなければ空
 function stockImportAmount(si){

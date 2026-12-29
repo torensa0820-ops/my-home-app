@@ -5,6 +5,13 @@ const GAS_URL = "https://script.google.com/macros/s/AKfycbzCsng8oDxwQnSnUlxz1m3A
 /* ▲▲▲ 例: https://script.google.com/macros/s/xxxxx/exec ▲▲▲ */
 
 let stockCache = [];
+// 起動時のまとめての読み込みの状態（js/main.js の loadAll）。err：失敗した理由
+const boot = {state:'loading', err:null};
+// 起動時のデータがまだない・読めなかったときに、一覧の代わりに出すもの。読めていれば null
+function bootView(){
+  if(boot.state === 'loading') return h('p', {class:'empty-msg'}, '読み込み中…');
+  return boot.state === 'error' ? loadErrorView(boot.err, loadAll) : null;
+}
 
 // ---------- トースト ----------
 // 画面下に一時的に出す知らせ。文字数が多いほど長く出し（2秒＋1文字60ms、最大7秒）、下にスワイプすればすぐ消せる
@@ -23,6 +30,11 @@ function toast(msg, kind = 'ok'){
   toastHideLater(el, Math.min(TOAST_MAX_MS, TOAST_MIN_MS + String(msg).length * TOAST_PER_CHAR_MS));
 }
 function toastError(msg){ toast(msg, 'error'); }
+// すぐ消す（シートを開いたとき）
+function hideToast(){
+  clearTimeout(toast._t);
+  document.getElementById('toast').classList.remove('show');
+}
 function toastHideLater(el, ms){
   clearTimeout(toast._t);
   toast._t = setTimeout(()=>el.classList.remove('show'), ms);
@@ -127,11 +139,6 @@ async function getFromGas(query){
 }
 // GASに書き込む。時間切れでも GAS 側では処理が済んでいることがあるため、二重に書き込まないよう再試行はしない
 function postToGas(payload){ return sendToGas(payload, POST_TIMEOUT_MS); }
-// 一覧を「読み込み中…」にしてから読み込み直す（「もう一度読み込む」ボタン用）
-function reloadList(listId, load){
-  document.getElementById(listId).replaceChildren(h('p', {class:'empty-msg'}, '読み込み中…'));
-  load();
-}
 // 一覧の読み込みに失敗したときの表示。理由と「もう一度読み込む」ボタンを出す
 function loadErrorView(err, retry){
   return h('div', {class:'load-error'},
@@ -164,13 +171,6 @@ function getHybridValue(selectEl, inputEl){
   return normText(selectEl.value === '__new__' ? inputEl.value : selectEl.value);
 }
 
-// 一覧をタップしてフォームに入力したことを、カードの枠とトーストで知らせる
-function flashPicked(el, label){
-  el.classList.remove('picked');
-  void el.offsetWidth;
-  el.classList.add('picked');
-  toast(`「${label}」を入力しました`);
-}
 // プルダウン＋新規入力の組み合わせに値を入れる（候補になければ新規入力欄に入れる）
 function setHybridValue(selectEl, inputEl, v){
   v = String(v || '').trim();
@@ -201,6 +201,23 @@ function h(tag, props = {}, ...children){
     else el[k] = v;
   });
   children.flat().forEach(c=>{ if(c != null && c !== false) el.append(c); });
+  return el;
+}
+// 線のアイコン（24×24 の線画。色は文字の色と同じ）
+const ICONS = {
+  left:'M15 5l-7 7 7 7', right:'M9 5l7 7-7 7', plus:'M12 5v14M5 12h14', minus:'M5 12h14', more:'M5 12h.01M12 12h.01M19 12h.01',
+  key:'M12.5 15.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0zM11.3 12.2l8.2-8.2M16 7.5l3 3', box:'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+  ticket:'M3 7h18v3.5a1.5 1.5 0 0 0 0 3V17H3v-3.5a1.5 1.5 0 0 0 0-3zM14 7v10', check:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12l3 3 5-6',
+  cal:'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', inbox:'M3 13h5l1.5 3h5L16 13h5M3 13l3-8h12l3 8v6H3z', cart:'M3 4h2.5l2 11h10l2-8H6.3M9 19.5h.01M16.5 19.5h.01',
+  cam:'M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
+  search:'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM15.5 15.5L21 21', filter:'M4 6h16M7 12h10M10 18h4', pot:'M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6V4M15 6V4',
+};
+function icon(name, size = 22, width = 2){
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  Object.entries({viewBox:'0 0 24 24', width:size, height:size, 'stroke-width':width, class:'icon', 'aria-hidden':'true'}).forEach(([k, v])=>el.setAttribute(k, v));
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', ICONS[name]);
+  el.append(p);
   return el;
 }
 // 見出し付きの入力欄（編集シートやフォームの1項目）

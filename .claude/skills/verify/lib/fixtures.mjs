@@ -28,6 +28,7 @@ const coupons = [
   coupon('c1', 'みほんマート', '見本100円引き', { detail: '1000円以上の買い物で1回だけ使える', validUntil: '2027-01-10' }),
   coupon('c2', 'みほんドラッグ', '見本ポイントデー', { repeat: 'monthly:9,19,29' }),
   coupon('c3', 'みほん書店', '見本しおりプレゼント', { validFrom: '2027-01-20', validUntil: '2027-01-31' }),
+  coupon('c5', 'みほん商店', '10%オフ', { detail: '見本の日用品から1点', validUntil: '2027-01-31', fileId: 'mihon-file' }),
   coupon('c4', 'みほんマート', '候補の見本クーポン', { status: '候補' }),
 ];
 
@@ -84,7 +85,8 @@ const MEALS = [
 ];
 const RULES = [{ id: 'r1', kind: '見本', content: '見本の決まりの内容', status: '候補', source: '', createdAt: '', updatedAt: '' }];
 
-// 書き込みの確認に使う偽の GAS。献立と買い物リストへの追加は、gas/ のコードをそのまま動かして返す（シートはメモリの中）
+// 書き込みの確認に使う偽の GAS。献立・やることと買い物リストは、gas/ のコードをそのまま動かして返す（シートはメモリの中）
+// 在庫・クーポン・レシートからの品目の書き込みは、成功の返事だけを返す（送った内容は screen.mjs の app.writes で見る）
 export function createBackend({ meals = MEALS, rules = RULES } = {}) {
   const gas = createFakeGas({ now: NOW, key: DUMMY_KEY, sheets: { 在庫: stock, リマインダーリスト: reminders.lists } });
   const date = i => (i.nextDue ? { ...i, nextDue: new Date(i.nextDue) } : i);
@@ -94,14 +96,13 @@ export function createBackend({ meals = MEALS, rules = RULES } = {}) {
     rows: name => gas.rows(name),
     read(p) {
       if (p.action === 'getMeals') return gas.post({ type: 'get', action: 'getMeals' });
-      const added = gas.rows('リマインダー').filter(r => !reminders.items.some(i => i.id === r.id));
-      const withAdded = d => ({ ...d, items: [...d.items, ...added] });
+      const withItems = d => ({ ...d, items: gas.rows('リマインダー') });
       const d = fakeRead(p);
-      if (p.action === 'getReminders') return withAdded(d);
-      if (p.action === 'getAll') return { ...d, reminders: withAdded(d.reminders), meals: gas.post({ type: 'get', action: 'getMeals' }) };
+      if (p.action === 'getReminders') return withItems(d);
+      if (p.action === 'getAll') return { ...d, reminders: withItems(d.reminders), meals: gas.post({ type: 'get', action: 'getMeals' }) };
       return d;
     },
-    write: p => (['meal', 'mealRule'].includes(p.type) ? gas.post(p) : undefined),
+    write: p => (['meal', 'mealRule', 'reminder'].includes(p.type) ? gas.post(p) : ['stock', 'coupon', 'stockImport'].includes(p.type) ? { status: 'success' } : p.type === 'receipt' ? { status: 'success', id: 'p9', count: 1 } : undefined),
   };
 }
 
@@ -114,6 +115,9 @@ function fakeRead(p) {
     case 'getStock': return stock;
     case 'getReminders': return reminders;
     case 'getCoupons': return coupons;
+    case 'getReceipts': return { recent: [
+      { id: 'p1', kind: 'レシート', status: 'read', store: 'みほんマート', total: 1000, uploadedAt: '2027/01/08 18:20', count: 1, items: 3, auto: 1, confirm: 1, skip: 1, coupons: 1 },
+      { id: 'p2', kind: '郵便物', status: '', uploadedAt: '2027/01/09 09:30', count: 2, items: 0, auto: 0, confirm: 0, skip: 0, coupons: 0, mails: [] }], unread: 1, reading: 0, instant: false };
     case 'getStockImports': return { pending: [], auto: [], autoDays: 3 };
     case 'getCalendar': return { events: events.filter(e => inRange(e.start, e.end)), holidays: holidays.filter(h => inRange(h.date, h.date)) };
   }
