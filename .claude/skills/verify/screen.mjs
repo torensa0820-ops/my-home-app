@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { APP_ROOT, OUTPUT_DIR } from './lib/app-root.mjs';
 import { launch, sleep } from './lib/browser.mjs';
-import { DUMMY_KEY, NOW, createBackend, meal } from './lib/fixtures.mjs';
+import { DUMMY_KEY, NOW, createBackend, lot, meal } from './lib/fixtures.mjs';
 
 const ORIGIN = 'https://kurashilog.test'; // 実在しない場所。ファイルは route() が手元から返す
 const SIZE = { width: 390, height: 844 }; // iPhone の幅
@@ -37,9 +37,9 @@ const FAILURES = {
 // 新しいページで画面を開く。mode：'ok' ＝偽のデータを返す ／ 'gas'・'html'・'network' ＝失敗させる（途中で変えられる）
 // backend：偽の GAS（lib/fixtures.mjs）。patch：起動時の返事（getAll）を変える関数
 async function openApp(browser, mode, { backend = createBackend(), patch = d => d, size = SIZE } = {}) {
-  const app = { mode, reads: [], writes: [], problems: [], backend };
+  const app = { mode, reads: [], writes: [], problems: [], backend, delay: {}, waiting: {} }; // delay：{action: ミリ秒} ＝その取得の返事を遅らせる（中身は、届いたときのもの）。waiting：遅らせている数
   const json = v => ({ type: 'application/json; charset=utf-8', body: JSON.stringify(v) });
-  const route = ({ url, method, body }) => {
+  const route = async ({ url, method, body }) => {
     if (url.origin === ORIGIN) {
       const rel = decodeURIComponent(url.pathname).slice(1) || 'index.html';
       if (rel === 'favicon.ico') return { status: 204, type: 'image/png', body: '' };
@@ -62,7 +62,11 @@ async function openApp(browser, mode, { backend = createBackend(), patch = d => 
       return 'fail';
     }
     if (p.type === 'get') app.reads.push(p.action); else app.writes.push(p);
-    if (app.mode === 'ok') return json(data);
+    if (app.mode === 'ok') {
+      const res = json(data), a = p.action, ms = app.delay[a];
+      if (ms) { app.waiting[a] = (app.waiting[a] || 0) + 1; await sleep(ms); app.waiting[a]--; }
+      return res;
+    }
     if (app.mode === 'network') return 'fail';
     if (app.mode === 'html') return { type: 'text/html; charset=utf-8', body: FAILURES.html };
     return json(FAILURES.gas);
@@ -465,7 +469,8 @@ async function mealEmpty(browser, name, opts, adds) {
 // ---------- やること・買い物・確認待ち・在庫の操作 ----------
 async function start(browser, opts) {
   const app = await openApp(browser, 'ok', opts);
-  await app.page.waitFor(() => document.readyState === 'complete' && !!document.querySelector('.inbox-btn'), [], 20000);
+  // 予定も読み終わるまで待つ（描き直しと重なると、最初のタップが届かないことがある）
+  await app.page.waitFor(() => document.readyState === 'complete' && !!document.querySelector('.inbox-btn') && cal.loaded.size > 0 && !cal.pending.size, [], 20000);
   return app;
 }
 const item = (app, id) => app.backend.rows('リマインダー').find(r => r.id === id);
@@ -556,6 +561,175 @@ async function stockOps(browser) {
   checkClean(app, '在庫の操作');
   await app.page.close();
 }
+// ---------- 2人が同時に使ったとき・返事が遅いとき ----------
+const errorToast = app => app.page.eval(() => { const t = document.getElementById('toast'); return t.classList.contains('show') && t.dataset.kind === 'error' ? t.innerText : ''; });
+const CAN = '.stock-row[data-name="見本の缶"]';
+const sheetClosed = app => app.page.waitFor(() => !document.querySelector('#tm-backdrop.show'), [], 5000);
+// 編集シートの個数と場所を変えて保存する（変えないものは null）
+const editCan = async (app, count, place) => {
+  await app.page.eval((n, place) => {
+    const set = (e, v) => { e.value = v; ['input', 'change'].forEach(t => e.dispatchEvent(new Event(t, { bubbles: true }))); };
+    if (n !== null) set(document.querySelector('.lot-edit input[aria-label="個数"]'), n);
+    if (place) { set(document.querySelectorAll('#tm-body select')[1], '__new__'); set(document.querySelector('#tm-body input[placeholder="新しい収納場所を入力"]'), place); }
+  }, count, place);
+  await tap(app, '#tm-foot button', '保存');
+};
+async function stockConflict(browser) {
+  const app = await start(browser, { backend: createBackend({ stockRows: [lot('s1', '見本の缶', 5, { category: '食品', location: '見本の棚' })] }) });
+  const row = () => { const r = app.backend.rows('在庫')[0]; return [r.stock, r.location]; };
+  const other = value => app.backend.post({ type: 'stock', action: 'bump', id: 's1', value });
+  await openTab(app, 'stock');
+  await tap(app, '.stock-seg button', '食品');
+
+  await tap(app, `${CAN} .stock-info`);
+  other(-3);
+  await editCan(app, null, '見本の床下');
+  await sheetClosed(app);
+  check('在庫の編集：場所だけ変えると、ほかの端末で減った個数は残る', eq(row(), [2, '見本の床下']), JSON.stringify(row()));
+
+  other(3);
+  await app.page.eval(() => loadStock());
+  await tap(app, `${CAN} .stock-info`);
+  other(-3);
+  await editCan(app, 6, '見本の納戸');
+  check('在庫の編集：個数も変わっていたら断り、何も書かない', await shownText(app, '#toast', '商品のデータが変更されています。一覧を読み込み直してください。') && eq(row(), [2, '見本の床下']), JSON.stringify(row()));
+  await tap(app, '#tm-close');
+  await sheetClosed(app);
+  await tap(app, `${CAN} .stock-info`);
+  const reopened = await app.page.eval(() => document.querySelector('.lot-edit input[aria-label="個数"]').value);
+  check('在庫の編集：断られたあとに開き直すと、今の個数が出る', reopened === '2', reopened);
+  await editCan(app, 6, null);
+  await sheetClosed(app);
+  check('在庫の編集：ほかの端末で変わっていなければ、個数を変えられる', eq(row(), [6, '見本の床下']), JSON.stringify(row()));
+
+  // ＋を押してすぐ（まだ送っていないうちに）編集して保存する
+  const quick = (count) => app.page.eval((s, n) => {
+    document.querySelector(s + ' .stepper button:last-child').click();
+    document.querySelector(s + ' .stock-info').click();
+    if (n !== null) document.querySelector('.lot-edit input[aria-label="個数"]').value = n;
+    document.querySelector('#tm-foot button').click();
+  }, CAN, count);
+  await quick(null);
+  await sheetClosed(app);
+  check('在庫の編集：＋を押してすぐ保存しても、足した分が残る', row()[0] === 7 && !(await errorToast(app)), JSON.stringify(row()) + await errorToast(app));
+  await quick(3);
+  await sheetClosed(app);
+  check('在庫の編集：＋を押してすぐ個数を変えても、断られない', row()[0] === 3 && !(await errorToast(app)), JSON.stringify(row()) + await errorToast(app));
+
+  // 一覧を読んでいる途中に＋を押し、押す前の内容の返事があとから届く
+  app.delay.getStock = 1500;
+  await app.page.eval(() => { loadStock(); });
+  await sleep(300);
+  await tap(app, `${CAN} .stepper button:last-child`);
+  await sleep(1600);
+  const late = await app.page.eval(() => stockCache[0].stock);
+  await app.page.eval(() => { document.querySelector('.stock-row .stock-info').click(); document.querySelector('.lot-edit input[aria-label="個数"]').value = 9; document.querySelector('#tm-foot button').click(); });
+  await app.page.waitFor(() => !tm.busy, [], 8000);
+  check('在庫：古い返事があとから届いても、押した＋が戻らず、続けて編集できる', late === 4 && row()[0] === 9 && !(await errorToast(app)), `${late} ${JSON.stringify(row())} ${await errorToast(app)}`);
+  checkClean(app, '在庫の編集のぶつかり');
+  await app.page.close();
+}
+async function doneConflict(browser) {
+  const app = await start(browser);
+  const next = () => new Date(item(app, 't1').nextDue).getTime();
+  const NEXT = Date.parse('2027-01-16T00:00:00+09:00');
+  app.backend.post({ type: 'reminder', action: 'done', id: 't1', lastDoneWas: '' }); // ほかの端末で完了
+  await tap(app, '#today-panel .todo-tap', '見本の床そうじ');
+  check('くり返し：ほかの端末で完了したものを古い画面から完了にすると断られ、1回分しか進まない', await shownText(app, '#toast', 'すでに完了しています。読み込み直してください。') && next() === NEXT, new Date(next()).toISOString());
+  check('くり返し：断られたら読み直し、完了した状態になる', await app.page.waitFor(t => new Date(todo.items.find(x => x.id === 't1').nextDue).getTime() === t && !document.getElementById('today-panel').innerText.includes('見本の床そうじ'), [NEXT], 5000));
+  // 予定日より早い完了（続けて2回目）は、今までどおりできる
+  await tap(app, '#today-panel .text-btn', 'すべて見る');
+  await settle(app);
+  const row = '#today-panel .todo-all > .todo-row .todo-tap';
+  await tap(app, row, '見本の床そうじ');
+  await app.page.waitFor(() => !todo.ops, [], 5000);
+  check('くり返し：「今後の予定」の行は、予定日より早く完了できる', next() === Date.parse('2027-01-23T00:00:00+09:00'), new Date(next()).toISOString());
+  // 取り消しの返事を待たずに、もう一度完了にする
+  app.delay.undo = app.delay.done = 1200;
+  await tap(app, '#undo-bar button', '取り消す');
+  await tap(app, row, '見本の床そうじ');
+  await sleep(300);
+  await app.page.waitFor(() => !todo.ops, [], 8000);
+  await sleep(200);
+  check('くり返し：完了 → 取り消す → すぐ完了ができる', next() === Date.parse('2027-01-23T00:00:00+09:00') && !(await errorToast(app)) && eq(app.writes.map(w => w.action), ['done', 'done', 'undo', 'done']), `${new Date(next()).toISOString()} ${await errorToast(app)} ${app.writes.map(w => w.action)}`);
+  // 完了の返事が届いたあとの画面でも、行は次の予定のまま
+  check('くり返し：続けて操作しても、画面はシートと同じ内容になる', await app.page.eval(t => new Date(todo.items.find(x => x.id === 't1').nextDue).getTime() === t, next()));
+  checkClean(app, 'くり返しの完了のぶつかり');
+  await app.page.close();
+}
+// 買い物タブを開いてすぐ（やることの読み込みの返事が届く前に）操作する
+async function openShopSlow(browser) {
+  const app = await start(browser);
+  await app.page.waitFor(() => boot.state === 'ok', [], 5000);
+  app.delay.getReminders = 3000;
+  await openTab(app, 'shop');
+  return app;
+}
+const stillReading = (app, name) => check(`${name}：読み込みの途中で操作している`, app.waiting.getReminders > 0);
+const readDone = async app => { for (let i = 0; i < 100 && app.waiting.getReminders; i++) await sleep(50); await sleep(200); }; // 遅らせた返事が届くまで待つ
+async function lateEdit(browser) {
+  const app = await openShopSlow(browser);
+  await tap(app, '#shop-panel .todo-edit');
+  stillReading(app, 'やることの編集');
+  await readDone(app);
+  app.delay = {};
+  await fill(app, '#tm-body textarea.autogrow[rows="3"]', '新しいメモ');
+  await tap(app, '#tm-foot button', '保存');
+  await sheetClosed(app);
+  await expectShown(app, 'やることの編集：シートを開いている間に読み直しても、保存した内容が一覧に出る', '#shop-panel', ['新しいメモ']);
+  await tap(app, '#shop-panel .todo-edit');
+  await fill(app, '#tm-body input[placeholder="例：2 ／ 2袋"]', '3');
+  await tap(app, '#tm-foot button', '保存');
+  await sheetClosed(app);
+  const r = item(app, 't6');
+  check('やることの編集：続けて個数だけ変えても、メモが消えない', String(r.qty) === '3' && r.memo === '新しいメモ', JSON.stringify([r.qty, r.memo]));
+  // リストの編集シートを開いている間に、読み直しが終わる
+  await app.page.eval(async () => { openSheet('todo', tmTodoListsView); tmShow(tmTodoListEditView, todo.lists.find(l => l.id === 'l3')); await loadReminders(); });
+  await fill(app, '#tm-body input[type=text]', '見本の途中の名前');
+  await tap(app, '#tm-foot button', '保存');
+  await app.page.waitFor(() => !tm.busy, [], 5000);
+  check('リストの編集：シートを開いている間に読み直しても、保存した名前が出る', (await app.page.eval(panelText, 'shop')).includes('見本の途中の名前'));
+  // リストの名前を変える前に始まった読み込みの返事が、あとから届く
+  app.delay.getReminders = 1500;
+  await app.page.eval(() => { openSheet('todo', tmTodoListsView); tmShow(tmTodoListEditView, todo.lists.find(l => l.id === 'l3')); loadReminders(); });
+  await fill(app, '#tm-body input[type=text]', '見本の新しい名前');
+  await app.page.eval(() => { document.querySelector('#tm-foot button').click(); });
+  await readDone(app);
+  await sleep(300);
+  check('リストの編集：古い返事があとから届いても、名前が戻らない', await app.page.eval(() => todo.lists.find(l => l.id === 'l3').name) === '見本の新しい名前');
+  checkClean(app, '遅い読み込みと編集');
+  await app.page.close();
+}
+async function lateDelete(browser) {
+  const app = await openShopSlow(browser);
+  await tap(app, '#shop-panel .todo-edit');
+  stillReading(app, 'やることの削除');
+  await readDone(app);
+  await app.page.eval(() => { document.querySelector('#tm-body .hold-btn').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })); });
+  await sleep(1600);
+  await sheetClosed(app);
+  check('やることの削除：シートを開いている間に読み直しても、一覧からすぐ消える', !item(app, 't6') && !(await app.page.eval(panelText, 'shop')).includes('見本スポンジ'));
+  checkClean(app, 'やることの削除');
+  await app.page.close();
+}
+async function lateDone(browser) {
+  const app = await openShopSlow(browser);
+  await tap(app, '#shop-panel .todo-tap', '見本スポンジ');
+  stillReading(app, '完了');
+  await sleep(500);
+  await fill(app, '.add-bar input', '見本の洗剤');
+  await tap(app, '.add-bar button', '追加');
+  stillReading(app, '追加');
+  await readDone(app);
+  const state = () => app.page.eval(() => [todo.items.find(x => x.id === 't6').status, todo.items.some(x => x.title === '見本の洗剤')]);
+  check('完了・追加：それより前の読み込みの返事が届いても、画面が戻らない', eq(await state(), ['done', true]), JSON.stringify(await state()));
+  await sleep(5000);
+  check('完了・追加：5秒たっても戻らない', eq(await state(), ['done', true]) && (await app.page.eval(panelText, 'shop')).includes('残り 1件'), JSON.stringify(await state()));
+  check('完了・追加：古い返事を捨てたあとの読み直しは1回だけ', app.reads.filter(a => a === 'getReminders').length === 2, app.reads.join());
+  checkClean(app, '遅れて届く読み込み');
+  await app.page.close();
+}
+
 // ふだん開くシートが、崩れずに開く
 async function sheets(browser) {
   const app = await start(browser);
@@ -713,6 +887,11 @@ const scenes = [
   ['やることの完了と取り消し', todoDone],
   ['確認待ち', inbox],
   ['在庫の操作', stockOps],
+  ['在庫の編集のぶつかり', stockConflict],
+  ['くり返しの完了のぶつかり', doneConflict],
+  ['遅い読み込みと編集', lateEdit],
+  ['遅い読み込みと削除', lateDelete],
+  ['遅い読み込みと完了', lateDone],
   ['シート', sheets],
   ['スワイプ', swipes],
   ['郵便物の黒塗り', redact],

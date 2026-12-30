@@ -201,7 +201,11 @@ function deleteStock(ss, data) {
 
 // ---- 商品の編集 ----
 // data: { oldName, itemName, category, location, tags, modelNumber, reorderAt,
-//         lots: [{ id（新規ロットは省略）, expirationDate, size, stock }], deleteIds: [id, ...] }
+//         lots: [{ id（新規ロットは省略）, expirationDate, size, stock, was }], deleteIds: [id, ...], deleteWas: { id: 個数 } }
+// was・deleteWas：画面を開いたときの個数。ほかの端末で変わった個数を、古い画面の数で上書きしないために使う
+//   個数を変えていないロット（stock が was と同じ）は、シートの今の個数を残す
+//   個数を変えたロットと消すロットは、was とシートの今の個数が違えば、何も書かずにエラーにする
+//   届かないとき（端末に残った古い画面）は、送られた個数をそのまま書く
 function editItem(ss, data) {
   const sheet = ss.getSheetByName(SHEET_STOCK);
   const values = sheet.getDataRange().getValues();
@@ -243,16 +247,25 @@ function editItem(ss, data) {
   lots.forEach(l => { if (l.id !== undefined && l.id !== "") lotById[String(l.id)] = l; });
   // 書き込む前に、送られたロットがすべてこの商品の行として存在するか確認する
   const itemIds = new Set(itemRows.map(i => String(values[i][col.id])));
-  if (Object.keys(lotById).some(id => !itemIds.has(id))) {
+  const stockOf = i => Number(values[i][col.stock]) || 0;
+  const hasWas = v => v !== undefined && v !== null;
+  const keepsStock = lot => hasWas(lot.was) && (Number(lot.stock) || 0) === (Number(lot.was) || 0); // 画面で個数を変えていない
+  const deleteWas = data.deleteWas || {};
+  const stockMoved = itemRows.some(i => {
+    const id = String(values[i][col.id]);
+    const lot = lotById[id];
+    const was = deleteIds.has(id) ? deleteWas[id] : lot && !keepsStock(lot) ? lot.was : undefined;
+    return hasWas(was) && (Number(was) || 0) !== stockOf(i);
+  });
+  if (stockMoved || Object.keys(lotById).some(id => !itemIds.has(id))) {
     throw new Error("商品のデータが変更されています。一覧を読み込み直してください。");
   }
 
-  // 保存の前後で合計個数を比べ、増えたら買い物メモの印を外す
-  const stockOf = i => Number(values[i][col.stock]) || 0;
+  // 保存の前後で、実際に書く個数の合計を比べ、増えたら買い物メモの印を外す
   const totalBefore = itemRows.reduce((sum, i) => sum + stockOf(i), 0);
   const totalAfter = itemRows.filter(i => !deleteIds.has(String(values[i][col.id]))).reduce((sum, i) => {
     const lot = lotById[String(values[i][col.id])];
-    return sum + (lot ? Number(lot.stock) || 0 : stockOf(i));
+    return sum + (lot && !keepsStock(lot) ? Number(lot.stock) || 0 : stockOf(i));
   }, 0) + lots.filter(l => l.id === undefined || l.id === "").reduce((sum, l) => sum + (Number(l.stock) || 0), 0);
   const increased = totalAfter > totalBefore;
   if (increased) info.buyFlag = "";
@@ -268,7 +281,7 @@ function editItem(ss, data) {
     if (lot) {
       row[col.expirationDate] = normDate(lot.expirationDate);
       if (col.size !== -1) row[col.size] = sizeOf(lot);
-      row[col.stock] = Number(lot.stock) || 0;
+      if (!keepsStock(lot)) row[col.stock] = Number(lot.stock) || 0;
     }
     row[col.lastUpdated] = now;
     sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);

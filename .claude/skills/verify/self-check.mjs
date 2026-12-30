@@ -11,6 +11,8 @@ const chore = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/cho
 const shared = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/shared.test.mjs')];
 const mealGas = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/meal.test.mjs')];
 const widgetGas = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/widget-queue.test.mjs')];
+const conflictGas = ['--test', '--test-reporter=spec', path.join(SKILL_DIR, 'tests/conflict.test.mjs')];
+const only = name => [path.join(SKILL_DIR, 'screen.mjs'), `--only=${name}`];
 const screen = [path.join(SKILL_DIR, 'screen.mjs'), '--only=4つのタブ'];
 const mealScreen = [path.join(SKILL_DIR, 'screen.mjs'), '--only=献立の確認'];
 // expect：出力の「✗／✖」の行に含まれるはずの文字（null なら、壊さずに成功すること）
@@ -26,8 +28,15 @@ const CASES = [
   { name: '献立の取り消しが効かない', args: mealScreen, file: 'js/meal.js', from: '    Object.assign(x, prev);\n', to: '    return;\n', expect: '取り消す：確認待ちに戻り' },
   { name: '献立の、ほかの端末の変更を上書きする', args: mealGas, file: 'gas/meal.js', from: 'throw new Error(MEAL_CONFLICT);', to: ';', expect: '2人が続けて押したとき' },
   { name: 'ウィジェットの依頼を、待たずに処理する', args: widgetGas, file: 'gas/widget-queue.js', from: '< WIDGET_QUEUE_WAIT_MS', to: '< 0', expect: 'done が60秒前' },
-  { name: 'ウィジェットの依頼を、二重に完了にする', args: widgetGas, file: 'gas/widget-queue.js', from: 'receiptTime(item.lastDone) > requested', to: 'false', expect: '完了のあとで依頼の status を書けなかった' },
+  { name: 'ウィジェットの依頼を、二重に完了にする', args: widgetGas, file: 'gas/widget-queue.js', from: 'receiptTime(item.lastDone) > requested', to: 'false', expect: '対象外：行がない・完了や削除の済んだ行・依頼のあとに完了' },
   { name: 'ウィジェットの依頼の結果を、ずれた行に書く', args: widgetGas, file: 'gas/widget-queue.js', from: '!== o._key', to: '=== null', expect: '書く前に行がずれて' },
+  { name: 'ウィジェットの依頼で、完了済みのくり返しをもう1回進める', args: widgetGas, file: 'gas/widget-queue.js', from: 'widgetQueueDay(receiptTime(item.nextDue)) > widgetQueueDay(requested)', to: 'false', expect: '依頼の前にアプリで完了' },
+  { name: '在庫の編集で、触っていない個数を上書きする', args: conflictGas, file: 'gas/stock.js', from: 'if (!keepsStock(lot)) row', to: 'row', expect: '個数を変えていなければ' },
+  { name: '在庫の編集で、変わった個数を断らない', args: conflictGas, file: 'gas/stock.js', from: 'if (stockMoved || ', to: 'if (', expect: '個数を変えたら断り' },
+  { name: 'くり返しを、古い画面から2回完了にする', args: conflictGas, file: 'gas/reminder.js', from: '!reminderSameTime(data.lastDoneWas, found.lastDone)', to: 'false', expect: '同じ古い画面から続けて完了' },
+  { name: '在庫の編集が、＋−より先に届く', args: only('在庫の編集のぶつかり'), file: 'js/stock.js', from: 'flushBumps().then(()=>postToGas({', to: 'Promise.resolve().then(()=>postToGas({', expect: '＋を押してすぐ' },
+  { name: '編集シートの行が、読み直しで一覧から外れる', args: only('遅い読み込みと編集'), file: 'js/reminder.js', from: 'Object.assign(byId.get(String(x.id)) || {}, x)', to: 'x', expect: 'リストの編集：シートを開いている間に読み直しても' },
+  { name: '古い読み込みの返事で上書きする', args: only('遅い読み込みと完了'), file: 'js/common.js', from: 'if(mine.ver === ver)', to: 'if(true)', expect: '画面が戻らない' },
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'kurashilog-selfcheck-'));
@@ -54,7 +63,8 @@ async function runCase(c, i) {
 }
 
 let results;
-try { results = await Promise.all(CASES.map(runCase)); }
+const nameHas = process.argv.find(a => a.startsWith('--only='))?.slice(7); // --only=文字 なら、名前にその文字を含むものだけ
+try { results = await Promise.all(CASES.filter(c => !nameHas || c.name.includes(nameHas)).map(runCase)); }
 finally { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); }
 for (const r of results) console.log(`${r.ok ? '✓' : '✗'} ${r.name}${r.expect && r.ok ? ` → 「${r.expect}」が失敗した` : ''}${r.why ? '\n' + r.why : ''}`);
 process.exitCode = results.every(r => r.ok) ? 0 : 1;

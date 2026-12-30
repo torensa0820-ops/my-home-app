@@ -355,7 +355,7 @@ function mealAddToList(m, name, sel, btns){
   if(!list){ toastError('入れる買い物リストを選んでください'); sel.focus(); return; }
   calSavePref(MEAL_LIST_KEY, sel.value);
   btns.forEach(b=>{ b.disabled = true; });
-  mealSend(m.id, ()=>({type:'meal', action:'missing', id:m.id, name, listId:list.id}))
+  todoTrack(()=>mealSend(m.id, ()=>({type:'meal', action:'missing', id:m.id, name, listId:list.id}))) // 買い物リストの行も増える
     .then(res=>{
       if(res.item && !todo.items.some(i=>i.id === res.item.id)){ todo.items.push(res.item); renderTodo(); }
       m.missing = res.meal.missing;

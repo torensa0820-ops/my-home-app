@@ -139,6 +139,27 @@ async function getFromGas(query){
 }
 // GASに書き込む。時間切れでも GAS 側では処理が済んでいることがあるため、二重に書き込まないよう再試行はしない
 function postToGas(payload){ return sendToGas(payload, POST_TIMEOUT_MS); }
+// 一覧の読み直し。待っている間に画面で変えた内容を、変える前に始めた読み込みの返事で上書きしないようにする
+// get：取得する関数、ready：取得を始める前に待つ関数（送っている途中の書き込みなど）
+// changed()：画面の内容を変えたとき・書き込みが終わったときに呼ぶ。読んでいる途中なら、その返事は使わずに読み直す
+// read()：読んだデータを返す。先に、もっと新しい読み込みが終わっていれば null（何もしなくてよい）
+function freshReader(get, ready){
+  let ver = 0, started = 0, applied = 0, cur = null;
+  return {
+    version:()=>ver,
+    changed(){ ver++; },
+    async read(){
+      for(let first = true; ; first = false){
+        await ready();
+        // 読み直すときは、同じ変更のあとに始まった読み込みがあれば、それを待つ（通信を増やさない）
+        if(first || cur.ver !== ver) cur = {no:++started, ver, data:get()};
+        const mine = cur, data = await mine.data;
+        if(mine.no < applied) return null;
+        if(mine.ver === ver){ applied = mine.no; return data; }
+      }
+    },
+  };
+}
 // 一覧の読み込みに失敗したときの表示。理由と「もう一度読み込む」ボタンを出す
 function loadErrorView(err, retry){
   return h('div', {class:'load-error'},

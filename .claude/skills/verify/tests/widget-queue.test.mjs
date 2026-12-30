@@ -117,6 +117,34 @@ test('くり返し（完了から30日後）：nextDue を進め、もう一度�
   assert.deepEqual(statuses(gas), ['完了']);
 });
 
+const WEEKLY = '{"type":"weekly","interval":1,"weekdays":[3],"start":"2026-12-02"}';
+const at = s => new Date(`${s}+09:00`);
+test('くり返し：依頼の前にアプリで完了していれば「対象外」にし、次の1回を飛ばさない', () => {
+  const gas = setup([todo({ rule: WEEKLY, nextDue: at('2026-12-30T00:00:00') })], [], { now: '2026-12-30T09:50:00+09:00' });
+  assert.equal(gas.post({ type: 'reminder', action: 'done', id: 't1', lastDoneWas: '' }).status, 'success');
+  const q = req('t1', 'done', 0, { requestedAt: at('2026-12-30T09:55:00').toISOString() });
+  gas.book.get(QUEUE).values.push(HEAD.map(h => q[h]));
+  gas.setNow('2026-12-30T10:00:00+09:00');
+  tick(gas);
+  assert.deepEqual(statuses(gas), ['対象外']);
+  assert.equal(gas.rows('リマインダー')[0].nextDue.getTime(), at('2027-01-06T00:00:00').getTime());
+});
+
+test('くり返し：次の予定が依頼した日（日本時間）の翌日以降なら対象外、その日までなら完了にする', () => {
+  // 依頼は 12/29 の 0:10（UTC では 12/28）
+  const requestedAt = at('2026-12-29T00:10:00').toISOString();
+  const cases = [['2026-12-28T00:00:00', '完了'], ['2026-12-29T00:00:00', '完了'], ['2026-12-29T23:30:00', '完了'], ['2026-12-30T00:00:00', '対象外']];
+  for (const [due, status] of cases) {
+    const gas = setup([todo({ rule: DAILY, nextDue: at(due) })], [req('t1', 'done', 0, { requestedAt })], { now: '2026-12-29T00:15:00+09:00' });
+    tick(gas);
+    assert.deepEqual(statuses(gas), [status], due);
+  }
+  // くり返しなしは、期限が先でも完了にする
+  const once = setup([todo({ nextDue: at('2027-01-05T00:00:00') })], [req('t1', 'done', 200)]);
+  tick(once);
+  assert.deepEqual(statuses(once), ['完了']);
+});
+
 const DAILY = '{"type":"daily","interval":1}';
 test('完了のあとで依頼の status を書けなかったとき：次の処理で二重に完了しない', () => {
   // 毎日のくり返しは、もう一度完了にすると nextDue が次の日へ進んでしまう

@@ -19,6 +19,7 @@ const REMINDER_KINDS = ["家事", "買い物"];
 const REMINDER_ASSIGNEES = ["本人", "彼女"];
 const REMINDER_DONE = "done";
 const REMINDER_DISMISSED = "dismissed"; // 在庫とつながる行をアプリで削除したもの
+const REMINDER_DONE_ALREADY = "すでに完了しています。読み込み直してください。";
 const REMINDER_BY_APP = "アプリ";
 const REMINDER_BY_AUTO = "自動";
 const REMINDER_SOURCE_MANUAL = "手入力";
@@ -139,6 +140,8 @@ function salePackLabel(o) {
 //   add    … listId・title・qty・memo・assignee と、rule（くり返し）か due（"yyyy-MM-dd" か "yyyy-MM-ddTHH:mm"。期限なしは空）
 //   edit   … add と同じ項目を上書きする（id で指定）
 //   done   … くり返し：lastDone を書いて nextDue を次へ進める。くり返しなし：status=done
+//             lastDoneWas（画面が見ていた lastDone。空なら ""）が今の lastDone と違えば、くり返しはエラーにする
+//             （古い画面からもう一度完了にして、次の1回を飛ばさないため）。届かなければ確かめない（端末に残った古い画面）
 //             addStock（個数）があれば、在庫の登録と同じ処理で stockItemName（なければ title）の在庫に足す
 //   undo   … done を取り消す。くり返しは prev（完了する前の lastDone・nextDue・notifiedFor）に戻す
 //             removeStock（個数）があれば、done で足した在庫を減らす
@@ -168,6 +171,7 @@ function reminderAction(ss, data) {
       if (values.rule && status === REMINDER_DONE) Object.assign(values, { status: "", doneAt: "", doneBy: "" });
       reminderWrite(sheet, t.headers, found, values);
     } else if (data.action === "done") {
+      if (rule && data.lastDoneWas !== undefined && !reminderSameTime(data.lastDoneWas, found.lastDone)) throw new Error(REMINDER_DONE_ALREADY);
       reminderMarkDone(sheet, t.headers, found, now);
       reminderChangeStock(ss, found, Number(data.addStock) || 0);
     } else if (data.action === "undo") {
@@ -200,7 +204,7 @@ function reminderAction(ss, data) {
 // 1件を完了にする（ロックは呼び出し側で取る）。row は「リマインダー」の行。ウィジェットの依頼（widget-queue.js）からも使う
 // くり返し：lastDone を書いて nextDue を次へ進める（status は空のまま）。くり返しなし：status=done
 function reminderMarkDone(sheet, headers, row, now) {
-  if (String(row.status ?? "") !== "") throw new Error("すでに完了しています。読み込み直してください。");
+  if (String(row.status ?? "") !== "") throw new Error(REMINDER_DONE_ALREADY);
   const rule = choreParseRule(row.rule);
   if (rule) {
     const due = row.nextDue instanceof Date ? row.nextDue : null;
@@ -238,6 +242,13 @@ function reminderDate(v) {
   if (!v) return "";
   const d = new Date(v);
   return isNaN(d) ? "" : d;
+}
+
+// 2つの日時（Date か ISO 文字列。空もある）が同じか。シートから読み直すとミリ秒がずれることがあるので、1秒未満の差は同じとみなす
+function reminderSameTime(a, b) {
+  const x = reminderDate(a), y = reminderDate(b);
+  if (!x || !y) return !x && !y;
+  return Math.abs(x.getTime() - y.getTime()) < 1000;
 }
 
 // チェックしたときに在庫に足す（qty が負なら減らす）。stockItemName がなければ品目名を商品名にする

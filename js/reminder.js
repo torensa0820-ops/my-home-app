@@ -6,7 +6,10 @@
 // 周期の入力欄は js/rule-editor.js、周期の計算は gas/chore-rule.js（GAS と共通）
 
 // fresh：いま完了にした行の id → {prev：完了する前の内容, undo：取り消す関数}。TODO_UNDO_MS のあいだは、元の場所にチェックの付いた形で残す
-const todo = {categories:[], lists:[], items:[], sale:{items:{}, verdicts:{}}, fresh:new Map(), loaded:false};
+// server：id → GAS にある内容（くり返しを完了にするとき、古い内容を見ていないかを GAS が比べるのに使う）
+// queue：id → 送っている途中の書き込み（同じ品目の操作は、前の返事を待ってから順に送る）。ops：送っている数、idle：0 になるのを待っている関数
+const todo = {categories:[], lists:[], items:[], sale:{items:{}, verdicts:{}}, fresh:new Map(), loaded:false,
+  server:new Map(), queue:new Map(), ops:0, idle:[]};
 // カテゴリの種類（値はリストの kind と同じ）と、選ぶときの説明
 const TODO_TYPES = [['家事', 'やること型', '期限・くり返し・担当で管理する'], ['買い物', '買い物型', '店ごとのリスト。クーポンや在庫とつながる']];
 const TODO_ASSIGNEES = ['本人', '彼女'];
@@ -14,21 +17,62 @@ const TODO_COLORS = ['#E2BC7A', '#9DCBA4', '#9DBBDF', '#EE9F94', '#C9A6E4']; // 
 const TODO_UNDO_MS = 5000; // 完了した直後に「取り消す」を出す時間
 const TODO_CHORE_DONE_DAYS = 3; // 家事の完了を「完了」に出す日数（買い物は完了した翌日まで）
 
-// preloaded：起動時にまとめて取得したデータ（あれば通信しない）
-function loadReminders(preloaded){
-  return (preloaded ? Promise.resolve(preloaded) : getFromGas('action=getReminders'))
-    .then(d=>{
-      todo.categories = d.categories || [];
-      todo.lists = d.lists || [];
-      todo.items = d.items || [];
-      todo.sale = d.sale || {items:{}, verdicts:{}};
-      todo.loaded = true;
-      renderTodo();
-    })
-    .catch(todoShowLoadError);
+// 読み直し。書き込みが終わってから読み、読んでいる間に書き込みがあれば、その返事は古いので読み直す（js/common.js の freshReader）
+const todoReader = freshReader(()=>getFromGas('action=getReminders'), async()=>{ while(todo.ops) await new Promise(r=>todo.idle.push(r)); });
+// preloaded：起動時にまとめて取得したデータ（あれば通信しない）。ver：その取得を始めたときの todoReader.version()
+function loadReminders(preloaded, ver){
+  if(!preloaded) return todoReader.read().then(d=>{ if(d) todoApply(d); }).catch(todoShowLoadError);
+  const old = todoReader.version() !== ver; // 起動の読み込みを待つ間に、リストやカテゴリを作った
+  const made = old ? {lists:todo.lists, categories:todo.categories} : {lists:[], categories:[]};
+  const add = (rows, more)=>[...(rows || []), ...more.filter(x=>!(rows || []).some(r=>String(r.id) === String(x.id)))];
+  todoApply({...preloaded, lists:add(preloaded.lists, made.lists), categories:add(preloaded.categories, made.categories)});
+  return old ? loadReminders() : Promise.resolve();
+}
+// 読み込んだデータに入れ替える。開いている編集シートが見ている行は、同じオブジェクトのまま中身を新しくする（献立の mealApply と同じ）
+function todoApply(d){
+  const merge = (old, rows)=>{
+    const byId = new Map(old.map(x=>[String(x.id), x]));
+    return (rows || []).map(x=>Object.assign(byId.get(String(x.id)) || {}, x));
+  };
+  todo.categories = merge(todo.categories, d.categories);
+  todo.lists = merge(todo.lists, d.lists);
+  todo.items = merge(todo.items, d.items);
+  todo.server = new Map((d.items || []).map(x=>[String(x.id), {...x}]));
+  todo.sale = d.sale || {items:{}, verdicts:{}};
+  todo.loaded = true;
+  renderTodo();
 }
 // 読み込み直しに失敗したとき。表示中のデータを残して知らせだけ出す（起動時の失敗は js/main.js の loadAll が画面に出す）
 function todoShowLoadError(err){ toastError(errMsg(err)); }
+
+// ---------- 書き込み ----------
+// やること・リスト・カテゴリを変える通信（run）の間は、読み込みの返事を画面に入れない
+function todoTrack(run){
+  todo.ops++;
+  todoReader.changed();
+  return run().finally(()=>{
+    todo.ops--;
+    todoReader.changed();
+    if(!todo.ops) todo.idle.splice(0).forEach(r=>r());
+  });
+}
+// GAS に書き込む。id：やることの行の id（渡すと、同じ行の前の書き込みを待ってから送る）。payload は、送る直前に作る関数でもよい
+function todoPost(payload, id = ''){
+  const key = String(id);
+  const send = async()=>{
+    const res = await postToGas(typeof payload === 'function' ? payload() : payload);
+    if(res.status === 'success' && res.item) todo.server.set(String(res.item.id), {...res.item});
+    return res;
+  };
+  if(!key) return todoTrack(send);
+  const done = ()=>{ if(todo.queue.get(key) === tail) todo.queue.delete(key); };
+  const p = todoTrack(()=>(todo.queue.get(key) || Promise.resolve()).then(send).finally(done));
+  const tail = p.catch(()=>{});
+  todo.queue.set(key, tail);
+  return p;
+}
+// GAS の返事を画面の行に入れる（同じ行に続けて書き込んでいるときは、最後の返事だけ）
+function todoTake(i, saved){ if(!todo.queue.has(String(i.id))) Object.assign(todoNow(i), saved); }
 
 // ---------- 小さな関数 ----------
 const todoBySort = (a, b)=>(Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
@@ -193,7 +237,7 @@ function todoQuickAdd(list, input){
   const title = normText(input.value);
   if(!title) return;
   input.value = '';
-  postToGas({type:'reminder', action:'add', listId:list.id, title})
+  todoPost({type:'reminder', action:'add', listId:list.id, title})
     .then(res=>{
       if(res.status !== 'success') throw new Error(res.message || '追加に失敗しました');
       todo.items.push(res.item);
@@ -233,10 +277,15 @@ function todoComplete(i, stockQty){
   todo.fresh.set(i.id, {prev, undo});
   setTimeout(()=>{ const f = todo.fresh.get(i.id); if(f && f.undo === undo){ todo.fresh.delete(i.id); renderTodo(); } }, TODO_UNDO_MS);
   renderTodo();
-  const req = postToGas({type:'reminder', action:'done', id:i.id, addStock:stockQty || undefined})
+  const req = todoPost(()=>{
+    // 続けて操作したときも、戻す内容と比べる lastDone は GAS にある値にする
+    const saved = todo.server.get(String(i.id));
+    if(rule && saved) Object.assign(prev, {lastDone:saved.lastDone, nextDue:saved.nextDue, notifiedFor:saved.notifiedFor});
+    return {type:'reminder', action:'done', id:i.id, addStock:stockQty || undefined, lastDoneWas:prev.lastDone || ''};
+  }, i.id)
     .then(res=>{
       if(res.status !== 'success') throw new Error(res.message || '更新に失敗しました');
-      Object.assign(todoNow(i), res.item);
+      todoTake(i, res.item);
       renderTodo();
       if(stockQty) loadStock();
       return true;
@@ -259,11 +308,11 @@ function todoUndo(i, prev, stockQty){
   const cur = {...i};
   Object.assign(i, rule ? {lastDone:prev.lastDone, nextDue:prev.nextDue, notifiedFor:prev.notifiedFor} : {status:'', doneAt:'', doneBy:''});
   renderTodo();
-  postToGas({type:'reminder', action:'undo', id:i.id, removeStock:stockQty || undefined,
-    prev:rule ? {lastDone:prev.lastDone || '', nextDue:prev.nextDue || '', notifiedFor:prev.notifiedFor || ''} : undefined})
+  todoPost({type:'reminder', action:'undo', id:i.id, removeStock:stockQty || undefined,
+    prev:rule ? {lastDone:prev.lastDone || '', nextDue:prev.nextDue || '', notifiedFor:prev.notifiedFor || ''} : undefined}, i.id)
     .then(res=>{
       if(res.status !== 'success') throw new Error(res.message || '取り消せませんでした');
-      Object.assign(i, res.item);
+      todoTake(i, res.item);
       renderTodo();
       if(stockQty) loadStock();
       toast('取り消しました');
@@ -363,10 +412,10 @@ function tmTodoItemView(i, list, {draft = '', onAdded = null} = {}){
   if(i){
     const deleteBtn = makeHoldButton('長押しで削除', reset=>{
       tm.busy = true;
-      postToGas({type:'reminder', action:'delete', id:i.id})
+      todoPost({type:'reminder', action:'delete', id:i.id}, i.id)
         .then(res=>{
           if(res.status !== 'success') throw new Error(res.message || '削除に失敗しました');
-          todo.items = todo.items.filter(x=>x !== i);
+          todo.items = todo.items.filter(x=>String(x.id) !== String(i.id));
           tm.busy = false;
           closeSheet();
           renderTodo();
@@ -400,10 +449,10 @@ function tmTodoItemView(i, list, {draft = '', onAdded = null} = {}){
     save.disabled = true;
     save.textContent = '保存中…';
     tm.busy = true;
-    postToGas(payload)
+    todoPost(payload, i ? i.id : '')
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '保存に失敗しました');
-        if(i) Object.assign(i, res.item); else todo.items.push(res.item);
+        if(i) todoTake(i, res.item); else todo.items.push(res.item);
         if(!i && onAdded) onAdded();
         tm.busy = false;
         closeSheet();
@@ -432,7 +481,7 @@ function tmTodoListsView(){
     tmBody.scrollTop = top;
     renderTodo();
     tm.busy = true;
-    postToGas({type:'reminderList', action:'reorder', ids:all.map(l=>l.id)})
+    todoPost({type:'reminderList', action:'reorder', ids:all.map(l=>l.id)})
       .then(res=>{ if(res.status !== 'success') throw new Error(res.message || '並べ替えに失敗しました'); })
       .catch(err=>{ toastError(errMsg(err)); loadReminders().then(()=>{ if(tmIsOpen(tmTodoListsView)) tmRender(); }); })
       .finally(()=>{ tm.busy = false; });
@@ -487,10 +536,10 @@ function tmTodoListEditView(l){
   const itemCount = todo.items.filter(i=>String(i.listId) === String(l.id)).length;
   const deleteBtn = makeHoldButton('長押しでリストを削除', reset=>{
     tm.busy = true;
-    postToGas({type:'reminderList', action:'delete', id:l.id})
+    todoPost({type:'reminderList', action:'delete', id:l.id})
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '削除に失敗しました');
-        todo.lists = todo.lists.filter(x=>x !== l);
+        todo.lists = todo.lists.filter(x=>String(x.id) !== String(l.id));
         todo.items = todo.items.filter(i=>String(i.listId) !== String(l.id));
         tm.busy = false;
         renderTodo();
@@ -516,7 +565,7 @@ function tmTodoListEditView(l){
     save.disabled = true;
     save.textContent = '保存中…';
     tm.busy = true;
-    postToGas({type:'reminderList', action:'edit', id:l.id, name:n, categoryId:catSel.value, store:shop.store.value, color,
+    todoPost({type:'reminderList', action:'edit', id:l.id, name:n, categoryId:catSel.value, store:shop.store.value, color,
       askStock:shop.askStock.value(), active:!hidden.value()})
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '保存に失敗しました');
@@ -564,7 +613,7 @@ function tmTodoCategoriesView(){
     if(!n){ toastError('カテゴリの名前を入れてください'); return; }
     next.disabled = true;
     tm.busy = true;
-    postToGas({type:'reminderCategory', action:'add', name:n, categoryType:type.value})
+    todoPost({type:'reminderCategory', action:'add', name:n, categoryType:type.value})
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '追加に失敗しました');
         todo.categories.push(res.category);
@@ -582,7 +631,7 @@ function tmTodoCategoriesView(){
     tmRender();
     renderTodo();
     tm.busy = true;
-    postToGas({type:'reminderCategory', action:'reorder', ids:cs.map(c=>c.id)})
+    todoPost({type:'reminderCategory', action:'reorder', ids:cs.map(c=>c.id)})
       .then(res=>{ if(res.status !== 'success') throw new Error(res.message || '並べ替えに失敗しました'); })
       .catch(err=>{ toastError(errMsg(err)); loadReminders().then(()=>{ if(tm.stack.length) tmRender(); }); })
       .finally(()=>{ tm.busy = false; });
@@ -608,7 +657,7 @@ function tmTodoCategoryView(c){
     if(!n || n === c.name) return;
     renameBtn.disabled = true;
     tm.busy = true;
-    postToGas({type:'reminderCategory', action:'rename', id:c.id, name:n})
+    todoPost({type:'reminderCategory', action:'rename', id:c.id, name:n})
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '変更に失敗しました');
         Object.assign(c, res.category);
@@ -622,10 +671,10 @@ function tmTodoCategoryView(c){
   const movable = todo.lists.some(l=>l.kind === c.type && todoCategoryOfList(l) !== c);
   const deleteBtn = makeHoldButton('長押しでカテゴリを削除', reset=>{
     tm.busy = true;
-    postToGas({type:'reminderCategory', action:'delete', id:c.id})
+    todoPost({type:'reminderCategory', action:'delete', id:c.id})
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '削除に失敗しました');
-        todo.categories = todo.categories.filter(x=>x !== c);
+        todo.categories = todo.categories.filter(x=>String(x.id) !== String(c.id));
         tm.busy = false;
         renderTodo();
         tm.stack.pop();
@@ -664,7 +713,7 @@ function tmTodoCategoryMoveView(c){
     submit.disabled = true;
     submit.textContent = '処理中…';
     tm.busy = true;
-    postToGas({type:'reminderCategory', action:'move', id:c.id, listIds:lists.map(l=>l.id)})
+    todoPost({type:'reminderCategory', action:'move', id:c.id, listIds:lists.map(l=>l.id)})
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '移せませんでした');
         lists.forEach(l=>{ l.categoryId = c.id; });
@@ -733,7 +782,7 @@ function tmTodoListNewView(){
     submit.disabled = true;
     submit.textContent = '作成中…';
     tm.busy = true;
-    postToGas(payload)
+    todoPost(payload)
       .then(res=>{
         if(res.status !== 'success') throw new Error(res.message || '作成に失敗しました');
         const {category, ...list} = res.list;

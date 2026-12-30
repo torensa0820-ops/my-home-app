@@ -228,6 +228,7 @@ const bumpsInFlight = new Set(); // 送っている途中の書き込み
 function makeStepper(lot){
   const count = rollNumber(h('span', {class:'count'}), 'lot:' + lot.id, Number(lot.stock) || 0);
   const bump = delta=>{
+    stockReader.changed();
     const g = groupStock().find(x=>x.lots.some(l=>l.id === lot.id));
     if(isBuyItem(g)) stockView.kept.low.add(g.name);
     if(stockIsNear(g)) stockView.kept.near.add(g.name);
@@ -271,10 +272,13 @@ function flushBumps(){
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden) flushBumps(); });
 
 // ---------- 読み込み ----------
-// preloaded：起動時にまとめて取得したデータ（あれば通信しない）。読み込み直す前に、＋−のまだ送っていない分を送る
+// 読み込み直す前に、＋−のまだ送っていない分を送る。読んでいる間に＋−を押したら、その返事は古いので読み直す
+const stockReader = freshReader(()=>getFromGas('action=getStock'), async()=>{ while(pendingBumps.size || bumpsInFlight.size) await flushBumps(); });
+// preloaded：起動時にまとめて取得したデータ（あれば通信しない）
 function loadStock(preloaded){
-  return (preloaded ? Promise.resolve(preloaded) : flushBumps().then(()=>getFromGas('action=getStock')))
+  return (preloaded ? Promise.resolve(preloaded) : stockReader.read())
     .then(rows=>{
+      if(!rows) return;
       stockCache = rows;
       stockSheetColumns = Object.keys(rows[0] || {});
       stockView.err = null;
@@ -419,17 +423,18 @@ function tmItemView(g){
   const hasSize = stockSheetColumns.includes('size');
   const lotClass = 'lot-edit' + (hasSize ? '' : ' no-size');
   const lotRows = [];
-  const deleteIds = [];
+  const deleteIds = [], deleteWas = {}; // deleteWas：消した行の、シートを開いたときの個数（id → 個数）
   const lotList = h('div');
   const addLotRow = (lot)=>{
     const exp = h('input', {type:'date', value:lot ? toDateInputValue(lot.expirationDate) : '', 'aria-label':'賞味期限'});
     const size = h('input', {type:'text', value:lot ? lotSize(lot) : '', placeholder:'通常', 'aria-label':'容量'});
-    const count = h('input', {type:'number', value:lot ? (Number(lot.stock) || 0) : 1, inputMode:'numeric', 'aria-label':'個数'});
-    const entry = {id: lot ? lot.id : undefined, exp, size, count};
+    const was = lot ? Number(lot.stock) || 0 : undefined; // 開いたときの個数。GAS が、ほかの端末で変わっていないかを比べる
+    const count = h('input', {type:'number', value:lot ? was : 1, inputMode:'numeric', 'aria-label':'個数'});
+    const entry = {id: lot ? lot.id : undefined, was, exp, size, count};
     const row = h('div', {class:lotClass}, exp, hasSize ? size : '', count,
       h('button', {type:'button', class:'lot-remove', 'aria-label':'この行を削除', onclick:()=>{
         if(lotRows.length <= 1){ toastError('行は1つ以上必要です（商品ごと消すときは「長押しで削除」から）'); return; }
-        if(entry.id !== undefined) deleteIds.push(entry.id);
+        if(entry.id !== undefined){ deleteIds.push(entry.id); deleteWas[entry.id] = was; }
         lotRows.splice(lotRows.indexOf(entry), 1);
         row.remove();
       }}, '×'));
@@ -468,7 +473,7 @@ function tmItemView(g){
   save.addEventListener('click', ()=>{
     const itemName = normText(name.value);
     if(!itemName){ toastError('商品名を入力してください'); return; }
-    const lots = lotRows.map(r=>({id:r.id, expirationDate:r.exp.value, size:hasSize ? normText(r.size.value) : undefined, stock:Number(r.count.value) || 0}));
+    const lots = lotRows.map(r=>({id:r.id, expirationDate:r.exp.value, size:hasSize ? normText(r.size.value) : undefined, stock:Number(r.count.value) || 0, was:r.was}));
     const keys = lots.map(l=>l.expirationDate + '|' + (l.size || ''));
     if(new Set(keys).size !== keys.length){ toastError(hasSize ? '同じ賞味期限・容量の行が重複しています' : '同じ賞味期限の行が重複しています'); return; }
     // 数値の欄に数字以外を入れると value が空になるので、badInput でも確かめる
@@ -478,18 +483,21 @@ function tmItemView(g){
     save.disabled = true;
     save.textContent = '保存中…';
     tm.busy = true;
-    postToGas({
+    // 開く前に押した＋−が先に届くのを待つ（後から届くと、自分の＋−とぶつかって断られる）
+    flushBumps().then(()=>postToGas({
       type:'stock', action:'editItem', oldName:g.name, itemName,
       category:getHybridValue(catSelect, catInput),
       location:getHybridValue(locSelect, locInput),
       tags:picker.value(),
       modelNumber:normText(model.value),
       reorderAt:hasReorder ? reorderAt : undefined,
-      lots, deleteIds
-    })
-      .then(res=>{
-        if(res.status !== 'success') throw new Error(res.message || '保存に失敗しました');
-        return loadStock();
+      lots, deleteIds, deleteWas
+    }))
+      .then(async res=>{
+        const ok = res.status === 'success';
+        // シートの内容が変わっていて断られたときも読み直す（開き直せば、今の個数が出る）
+        if(ok || /読み込み直してください/.test(res.message)) await loadStock();
+        if(!ok) throw new Error(res.message || '保存に失敗しました');
       })
       .then(()=>{ tm.busy = false; toast('保存しました'); closeSheet(); })
       .catch(err=>{ tm.busy = false; toastError(errMsg(err)); save.disabled = false; save.textContent = '保存'; });

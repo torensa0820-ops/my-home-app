@@ -9,7 +9,7 @@ export const DUMMY_KEY = 'verify-dummy-key'; // 偽の合言葉（本物では�
 
 const jst = s => new Date(`${s}${s.includes('T') ? '' : 'T00:00'}:00+09:00`).toISOString();
 
-const lot = (id, itemName, stock, o = {}) => ({
+export const lot = (id, itemName, stock, o = {}) => ({
   id, itemName, stock, category: '', location: '', tags: '', expirationDate: '', modelNumber: '',
   lastUpdated: jst('2027-01-05'), reorderAt: '', buyFlag: '', size: '', ...o,
 });
@@ -87,22 +87,27 @@ const RULES = [{ id: 'r1', kind: '見本', content: '見本の決まりの内容
 
 // 書き込みの確認に使う偽の GAS。献立・やることと買い物リストは、gas/ のコードをそのまま動かして返す（シートはメモリの中）
 // 在庫・クーポン・レシートからの品目の書き込みは、成功の返事だけを返す（送った内容は screen.mjs の app.writes で見る）
-export function createBackend({ meals = MEALS, rules = RULES } = {}) {
-  const gas = createFakeGas({ now: NOW, key: DUMMY_KEY, sheets: { 在庫: stock, リマインダーリスト: reminders.lists } });
+// stockRows：渡すと、その在庫を偽のシートに置き、在庫の読み書きも gas/ のコードで動かす。post：ほかの端末からの書き込みのまねに使う
+export function createBackend({ meals = MEALS, rules = RULES, stockRows = null } = {}) {
+  const gas = createFakeGas({ now: NOW, key: DUMMY_KEY, sheets: { 在庫: stockRows || stock, リマインダーリスト: reminders.lists, リマインダーカテゴリ: reminders.categories } });
   const date = i => (i.nextDue ? { ...i, nextDue: new Date(i.nextDue) } : i);
   gas.put('リマインダー', reminders.items.map(date), ['source', 'notifiedFor', 'updatedAt']);
   if (meals) { gas.put('献立', meals, Object.keys(meal(''))); gas.put('献立の決まり', rules, Object.keys(RULES[0])); }
   return {
     rows: name => gas.rows(name),
+    post: p => gas.post(p),
     read(p) {
       if (p.action === 'getMeals') return gas.post({ type: 'get', action: 'getMeals' });
-      const withItems = d => ({ ...d, items: gas.rows('リマインダー') });
+      const withItems = d => ({ ...d, lists: gas.rows('リマインダーリスト'), items: gas.rows('リマインダー') });
       const d = fakeRead(p);
+      const liveStock = () => gas.post({ type: 'get', action: 'getStock' });
+      if (stockRows && p.action === 'getStock') return liveStock();
+      if (stockRows && p.action === 'getAll') d.stock = liveStock();
       if (p.action === 'getReminders') return withItems(d);
       if (p.action === 'getAll') return { ...d, reminders: withItems(d.reminders), meals: gas.post({ type: 'get', action: 'getMeals' }) };
       return d;
     },
-    write: p => (['meal', 'mealRule', 'reminder'].includes(p.type) ? gas.post(p) : ['stock', 'coupon', 'stockImport'].includes(p.type) ? { status: 'success' } : p.type === 'receipt' ? { status: 'success', id: 'p9', count: 1 } : undefined),
+    write: p => (['meal', 'mealRule', 'reminder', 'reminderList'].includes(p.type) || (stockRows && p.type === 'stock') ? gas.post(p) : ['stock', 'coupon', 'stockImport'].includes(p.type) ? { status: 'success' } : p.type === 'receipt' ? { status: 'success', id: 'p9', count: 1 } : undefined),
   };
 }
 

@@ -69,7 +69,7 @@ export function createFakeGas({ now, key, sheets = {}, props = {} }) {
       formatDate: (d, tz, f) => f.replace(/yyyy|MM|dd|HH|mm|ss/g, t => ({ yyyy: d.getFullYear(), MM: pad(d.getMonth() + 1), dd: pad(d.getDate()), HH: pad(d.getHours()), mm: pad(d.getMinutes()), ss: pad(d.getSeconds()) })[t]),
     },
   });
-  vm.runInContext(`{ const Real = Date, at = ${Date.parse(now)};
+  vm.runInContext(`{ let at; const Real = Date; at = ${Date.parse(now)}; globalThis.setNow = t => { at = t; };
     globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) super(...a); else super(at); } static now() { return at; } }; }`, ctx);
   const dir = path.join(APP_ROOT, 'gas');
   for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
@@ -84,6 +84,7 @@ export function createFakeGas({ now, key, sheets = {}, props = {} }) {
   return {
     logs, lock, book, put, sent,
     run: code => vm.runInContext(code, ctx),
+    setNow: t => { ctx.setNow(Date.parse(t)); }, // コードから見える「今」を進める
     rows: name => { const [head, ...rest] = book.get(name).values; return rest.map(r => Object.fromEntries(head.map((c, i) => [c, r[i] ?? '']))); },
     // 画面からのリクエストと同じ入口（doPost）から呼ぶ
     post: payload => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify({ key, ...payload }) } }).text),

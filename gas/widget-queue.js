@@ -71,6 +71,8 @@ function widgetQueuePlan(ss, sheet, now) {
     if (!item) return skip("やることの行が見つからない");
     if (String(item.status ?? "") !== "") return skip("すでに完了・削除されている", item);
     if (choreParseRule(item.rule) && receiptTime(item.lastDone) > requested) return skip("依頼のあとに完了している", item);
+    // ウィジェットに出るのは今日までの分だけなので、次の予定が依頼した日より先なら、依頼の前に（アプリなどで）完了している
+    if (choreParseRule(item.rule) && widgetQueueDay(receiptTime(item.nextDue)) > widgetQueueDay(requested)) return skip("次の予定が先なので、すでに完了している", item);
     const list = lists.find(l => String(l.id) === String(item.listId));
     if (list && list.askStock) return skip("在庫に足すかを聞くリスト", item);
     return { status: WIDGET_QUEUE_DONE, reason: "完了にする", item: item };
@@ -131,6 +133,11 @@ function widgetQueueText(v) {
 // UTC の ISO 文字列（2026-12-28T11:34:56.000Z）をミリ秒にする。ほかの形は、時差を取り違えないよう NaN にする
 function widgetQueueTime(v) {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(widgetQueueText(v)) ? Date.parse(widgetQueueText(v)) : NaN;
+}
+
+// ミリ秒を日本時間の日付（yyyy-MM-dd）にする。読めなければ ""
+function widgetQueueDay(ms) {
+  return isNaN(ms) ? "" : Utilities.formatDate(new Date(ms), "Asia/Tokyo", "yyyy-MM-dd");
 }
 
 // ---- セットアップ ----

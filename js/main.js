@@ -336,13 +336,14 @@ function loadAll(){
   boot.state = 'loading';
   boot.err = cal.error = null;
   renderAll();
+  const todoVer = todoReader.version();
   return getFromGas('action=getAll')
     .then(all=>{
       boot.state = 'ok';
       loadStock(all.stock);
       loadStockImports(all.stockImports || {pending:[], auto:[]});
       loadCoupons(all.coupons || []);
-      loadReminders(all.reminders);
+      loadReminders(all.reminders, todoVer);
       loadMeals(all.meals);
       loadCalLabels(all.calendarLabels || []); // 予定は続けて今月の前後を読み始める
     })

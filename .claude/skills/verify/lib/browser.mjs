@@ -89,7 +89,7 @@ async function connect(url) {
   };
 }
 
-// route({url, method, body}) の返り値：{status, type, body} … その内容を返す ／ 'fail' … 通信エラーにする
+// route({url, method, body}) の返り値（Promise でもよい。遅い返事を作るとき）：{status, type, body} … その内容を返す ／ 'fail' … 通信エラーにする
 // Google Fonts だけは本物を読む（文字の幅が実際と同じでないと、はみ出しを見られないため）
 // initScript：ページのスクリプトより先に動かす JavaScript
 async function newPage(cdp, { width, height, route, initScript }) {
@@ -114,7 +114,7 @@ async function newPage(cdp, { width, height, route, initScript }) {
     const url = new URL(request.url);
     if (url.protocol === 'data:' || url.protocol === 'blob:' || FONT_HOSTS.includes(url.hostname)) return send('Fetch.continueRequest', { requestId });
     const body = request.postData ?? (request.hasPostData ? (request.postDataEntries || []).map(e => Buffer.from(e.bytes || '', 'base64').toString()).join('') : '');
-    const res = route({ url, method: request.method, body });
+    const res = await route({ url, method: request.method, body });
     if (res === 'fail') return send('Fetch.failRequest', { requestId, errorReason: 'ConnectionFailed' });
     return send('Fetch.fulfillRequest', {
       requestId, responseCode: res.status || 200,
