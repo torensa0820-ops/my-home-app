@@ -796,6 +796,42 @@ async function swipes(browser) {
   await settle(app);
   check('タブバー：ドラッグして離したタブが開く', await app.page.eval(() => document.querySelector('.tab-panel.active').id + document.querySelectorAll('.tab-leaving').length + document.querySelector('nav.tabbar').dataset.active) === 'shop-panel0shop');
   await checkLayout(app, 'タブバーのドラッグのあと', 'shop');
+  // ホームバーのスワイプ：下の余白から始まったら何も動かさない。ボタンの上から上へ動かしたら、揺らさずに戻して切り替えない
+  await app.page.eval(() => {
+    const t = document.querySelector('.tab-thumb'), x = () => new DOMMatrix(getComputedStyle(t).transform).e;
+    window.tabLog = { x: [], panel: 0 };
+    window.tabHome = x();
+    new MutationObserver(() => tabLog.x.push(x())).observe(t, { attributes: true, attributeFilter: ['style'] });
+    const o = new MutationObserver(() => { if (document.querySelector('.tab-panel.active').style.transform) tabLog.panel++; });
+    document.querySelectorAll('.tab-panel').forEach(p => o.observe(p, { attributes: true, attributeFilter: ['style'] }));
+  });
+  const resetLog = () => app.page.eval(() => { tabLog.x = []; tabLog.panel = 0; });
+  const tabState = () => app.page.eval(() => ({ tab: document.querySelector('.tab-panel.active').id, bar: document.querySelector('nav.tabbar').dataset.active, leaving: document.querySelectorAll('.tab-leaving').length, n: tabLog.x.length, panel: tabLog.panel, back: tabHome - Math.min(tabHome, ...tabLog.x), off: Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('.tab-thumb')).transform).e - tabHome) }));
+  const stayed = s => s.tab === 'shop-panel' && s.bar === 'shop' && s.leaving === 0 && s.off < 0.5;
+  const low = await app.page.eval(() => innerHeight - 4);
+  await app.page.drag([[xs[3][0], low], [xs[3][0] - 10, low - 6], [xs[3][0] - 40, low - 60], [xs[3][0] - 60, low - 200]]);
+  await settle(app);
+  let s = await tabState();
+  check('タブバー：下の余白から始まったスワイプでは、何も動かない', stayed(s) && s.n === 0 && s.panel === 0, JSON.stringify(s));
+  await resetLog();
+  const [ux, uy] = xs[3];
+  await app.page.drag([[ux, uy], [ux - 2, uy - 5], [ux - 4, uy - 14], [ux - 40, uy - 60], [ux - 80, uy - 200]]);
+  await settle(app);
+  s = await tabState();
+  check('タブバー：ボタンから上へのスワイプでは切り替わらず、行き過ぎずに戻る', stayed(s) && s.n > 0 && s.panel === 0 && s.back < 0.5, JSON.stringify(s));
+  // 横へ動いたあとで iOS に指を取り消されたとき
+  await resetLog();
+  await app.page.eval(async ([x, y]) => {
+    const fire = (type, dx) => document.querySelector('.tab-haptic').dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 77, clientX: x + dx, clientY: y }));
+    fire('pointerdown', 0);
+    for (const dx of [10, 30, 50]) { await new Promise(r => setTimeout(r, 40)); fire('pointermove', dx); }
+    fire('pointercancel', 50);
+  }, xs[1]);
+  await settle(app);
+  s = await tabState();
+  check('タブバー：ドラッグ中に指が取り消されたら、行き過ぎずに元のタブへ戻る', stayed(s) && s.panel > 0 && s.back < 0.5, JSON.stringify(s));
+  await openTab(app, 'stock');
+  check('タブバー：そのあとも、タップで切り替わる', (await tabState()).tab === 'stock-panel');
   checkClean(app, 'スワイプ');
   await app.page.close();
 }

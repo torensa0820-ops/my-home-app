@@ -47,15 +47,16 @@ function slideTabPanels(from, to, dir){
 const THUMB_STICK = 0.85;                          // タブの上での引っかかりの強さ（0＝なし 〜 1＝タブの真上で一瞬止まる）
 const THUMB_CHASE = {freq:6, damping:0.9};         // 押している間、指の位置を追うばね（1秒に揺れる回数と減衰。速く追い、ほとんど行き過ぎない）
 const THUMB_SPRING = {freq:2.4, damping:0.62};     // 行き先へ寄せるばね（減衰が 1 未満だと少し行き過ぎる）
+const THUMB_CALM = {freq:4, damping:1};            // 押したのを取りやめたとき、元のタブへ静かに戻すばね（行き過ぎない。形も揺らさない）
 const THUMB_SHAPE_SPRING = {freq:4, damping:0.35}; // 形のばね（減衰を小さくして、ぷるっと揺らす）
 const THUMB_STRETCH = 0.00018;                     // 動く速さ（px/秒）に対する横の伸び
 const THUMB_STRETCH_MAX = 0.35;                    // 速さによる横の伸びの上限
 const THUMB_BRIDGE = 0.12;                         // タブの間にいるときの横の伸び
 const THUMB_SQUASH = 0.5;                          // 横に伸びた分に対して縦に縮む割合
 const THUMB_LIFT = 1.08;                           // 押している間の大きさ
-// to：ばねの行き先（null なら止まっている）。chase なら指を追うばね、そうでなければ寄せるばね
+// to：ばねの行き先（null なら止まっている）。chase なら指を追うばね、そうでなければ寄せるばね（calm なら静かに戻すばね）
 // onMove(pos)：動いている間、毎フレーム呼ぶ。onSettle()：寄せるばねが行き先で止まったら呼ぶ
-const thumb = {pos:TAB_ORDER.indexOf(activeTab()), vel:0, to:null, chase:false, held:false, shape:0, shapeVel:0, lift:1, frame:0, last:0, onMove:null, onSettle:null};
+const thumb = {pos:TAB_ORDER.indexOf(activeTab()), vel:0, to:null, chase:false, calm:false, held:false, shape:0, shapeVel:0, lift:1, frame:0, last:0, onMove:null, onSettle:null};
 
 // 指の位置 p をハイライトの位置にする（タブの上では動きが鈍く、タブの間では速い。k が 1 以下なら向きは逆にならない）
 function tabSticky(p){
@@ -88,12 +89,12 @@ function thumbTick(now){
   const dt = thumb.last ? Math.min(0.032, (now - thumb.last) / 1000) : 0;
   thumb.last = now;
   if(thumb.to !== null){
-    const spring = thumb.chase ? THUMB_CHASE : THUMB_SPRING;
+    const spring = thumb.chase ? THUMB_CHASE : thumb.calm ? THUMB_CALM : THUMB_SPRING;
     for(let t = dt; t > 0; t -= 0.004) [thumb.pos, thumb.vel] = springStep(thumb.pos, thumb.vel, thumb.to, spring, Math.min(t, 0.004));
   }
   const f = thumb.pos - Math.floor(thumb.pos);
-  const stretch = Math.min(THUMB_STRETCH_MAX, Math.abs(thumb.vel) * tabPitch() * THUMB_STRETCH) + (thumb.to !== null ? THUMB_BRIDGE * Math.sin(Math.PI * f) : 0);
-  for(let t = dt; t > 0; t -= 0.004) [thumb.shape, thumb.shapeVel] = springStep(thumb.shape, thumb.shapeVel, stretch, THUMB_SHAPE_SPRING, Math.min(t, 0.004));
+  const stretch = thumb.calm ? 0 : Math.min(THUMB_STRETCH_MAX, Math.abs(thumb.vel) * tabPitch() * THUMB_STRETCH) + (thumb.to !== null ? THUMB_BRIDGE * Math.sin(Math.PI * f) : 0);
+  for(let t = dt; t > 0; t -= 0.004) [thumb.shape, thumb.shapeVel] = springStep(thumb.shape, thumb.shapeVel, stretch, thumb.calm ? THUMB_CALM : THUMB_SHAPE_SPRING, Math.min(t, 0.004));
   const lift = thumb.held ? THUMB_LIFT : 1;
   thumb.lift += (lift - thumb.lift) * (1 - Math.exp(-dt * 18));
   if(!thumb.chase && thumb.to !== null && Math.abs(thumb.pos - thumb.to) < 0.002 && Math.abs(thumb.vel) < 0.02){
@@ -134,14 +135,17 @@ function holdThumb(on){
 // 押している間、ハイライトに pos を追わせる
 function chaseThumb(pos, onMove = null){
   thumb.chase = true;
+  thumb.calm = false;
   thumb.to = pos;
   thumb.onMove = onMove;
   thumb.onSettle = null;
   runThumb();
 }
-// ハイライトをばねで to のタブへ寄せる（今の勢いのまま）
-function springThumb(to, onMove = null, onSettle = null){
+// ハイライトをばねで to のタブへ寄せる（今の勢いのまま。calm なら勢いを消して、揺らさずに戻す）
+function springThumb(to, onMove = null, onSettle = null, calm = false){
   thumb.chase = false;
+  thumb.calm = calm;
+  if(calm) thumb.vel = thumb.shapeVel = 0;
   thumb.to = to;
   thumb.onMove = onMove;
   thumb.onSettle = onSettle;
@@ -194,16 +198,20 @@ tabButtons.forEach(btn=>btn.addEventListener('click', ()=>selectTab(btn.dataset.
 // （ハイライトが隣のタブまで動くと、パネルは画面1枚分動く。タブの上で少し引っかかるのも同じ）
 // 指を離したら一番近いタブへばねで寄せて切り替える。はじいたときは、はじいた向きのタブに寄せる
 // タップ（動かさずに離した）のときは、ハイライトだけ先に寄せ、切り替えはスイッチの change まで待つ
+// ホームバーのスワイプ（アプリを閉じる・アプリの一覧を開く）もタブバーの上から始まるので、次の2つでは動かさない
+// ・ボタンより下の余白を押した（スイッチもここには重ねない。css の .tab-haptic）
+// ・横より先に上へ動かした（元のタブへ静かに戻し、指を離しても切り替えない）
 // iPhone の Safari は、押している間や指を離したときに新しく見えるもの（隣のパネル、描き直した一覧）が出ると、
 // そのタップを click にしない。するとスイッチが切り替わらず振動しないので、それまでは画面を変えない
 const TAB_DRAG_MOVED = 6;    // この距離横に動いたらドラッグにする（動かさずに離したら、そのタブを押したことにする）
+const TAB_SWIPE_UP = 8;      // ドラッグになる前に、この距離上へ（横より大きく）動いたら取りやめる
 const TAB_DRAG_FLICK = 0.4;  // 指を離したとき、この速さ（px/ms）以上ではじいていれば、その向きのタブに寄せる
 const TAB_DRAG_RUBBER = 0.2; // 端のタブより先へ動かしたときに、ハイライトが指についてくる割合
 const TAB_DRAG_RUBBER_MAX = 0.12; // 端のタブより先へ出す上限（タブの間隔に対して）
 const TAB_CONTENT_DEAD = 0.1; // ハイライトがタブからこの分ずれるまでは、画面を動かさない（タブの端を押しただけで画面がずれないように）
 const TAB_TAP_WAIT = 400;    // タップのあと、スイッチの change が来なくても切り替えるまでの時間（ms）
 const tabHapticInput = tabbar.querySelector('.tab-haptic input');
-let tabDrag = null; // {id, x0, x, t, v, moved, start, near, p}
+let tabDrag = null; // {id, x0, y0, x, t, v, moved, start, near, p}
 let tabTap = null;  // 切り替えを待っているタップ {tab, timer}
 
 // 待っているタップのタブに切り替える
@@ -258,16 +266,19 @@ function chaseFinger(d, raw){
 // 指は押した要素に捕まえられたままなので、バーの外に出ても pointermove は届く。マウスでも追えるよう window で受ける
 tabbar.addEventListener('pointerdown', e=>{
   if(!e.isPrimary || e.target.closest('#camera-btn')) return;
+  if(e.clientY >= tabButtons[0].getBoundingClientRect().bottom) return; // 下の余白
   commitTabTap();
   if(tabSliding) tabSliding();
   const start = TAB_ORDER.indexOf(activeTab());
-  tabDrag = {id:e.pointerId, x0:e.clientX, x:e.clientX, t:e.timeStamp, v:0, moved:false, start, near:start};
+  tabDrag = {id:e.pointerId, x0:e.clientX, y0:e.clientY, x:e.clientX, t:e.timeStamp, v:0, moved:false, start, near:start};
   holdThumb(true);
   chaseFinger(tabDrag, fingerTab(e.clientX));
 });
 window.addEventListener('pointermove', e=>{
   const d = tabDrag;
   if(!d || e.pointerId !== d.id) return;
+  const up = d.y0 - e.clientY;
+  if(!d.moved && up >= TAB_SWIPE_UP && up > Math.abs(e.clientX - d.x0)){ endTabDrag(e, true); return; }
   if(!d.moved && Math.abs(e.clientX - d.x0) >= TAB_DRAG_MOVED){
     d.moved = true;
     leaveTab();
@@ -278,7 +289,7 @@ window.addEventListener('pointermove', e=>{
   d.t = e.timeStamp;
   chaseFinger(d, fingerTab(e.clientX));
 });
-// 指を離したら近いタブへばねで寄せる。cancel（指が取り消されたとき）なら、押し始めたときのタブに戻す
+// 指を離したら近いタブへばねで寄せる。cancel（指が取り消された・上へ動かした）なら、押し始めたときのタブに静かに戻す
 // 指がバーの外で離れることもあるので、window で受ける
 function endTabDrag(e, cancel){
   const d = tabDrag;
@@ -289,7 +300,7 @@ function endTabDrag(e, cancel){
     // タップ：ハイライトだけ寄せて、切り替えはスイッチの change（来なければ TAB_TAP_WAIT ms 後）まで待つ
     const to = cancel ? d.start : Math.round(d.p);
     tabbar.dataset.active = TAB_ORDER[to];
-    springThumb(to);
+    springThumb(to, null, null, cancel);
     if(!cancel) tabTap = {tab:TAB_ORDER[to], timer:setTimeout(commitTabTap, TAB_TAP_WAIT)};
     return;
   }
@@ -312,7 +323,7 @@ function endTabDrag(e, cancel){
     });
   };
   tabSliding = finish;
-  springThumb(to, pos=>moveTabContent(pos, lo, hi), finish);
+  springThumb(to, pos=>moveTabContent(pos, lo, hi), finish, cancel);
   if(to !== d.start) TAB_SHOWN[TAB_ORDER[to]](false);
 }
 window.addEventListener('pointerup', e=>endTabDrag(e, false));

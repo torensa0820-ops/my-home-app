@@ -36,6 +36,9 @@ const CASES = [
   { name: 'くり返しを、古い画面から2回完了にする', args: conflictGas, file: 'gas/reminder.js', from: '!reminderSameTime(data.lastDoneWas, found.lastDone)', to: 'false', expect: '同じ古い画面から続けて完了' },
   { name: '在庫の編集が、＋−より先に届く', args: only('在庫の編集のぶつかり'), file: 'js/stock.js', from: 'flushBumps().then(()=>postToGas({', to: 'Promise.resolve().then(()=>postToGas({', expect: '＋を押してすぐ' },
   { name: '編集シートの行が、読み直しで一覧から外れる', args: only('遅い読み込みと編集'), file: 'js/reminder.js', from: 'Object.assign(byId.get(String(x.id)) || {}, x)', to: 'x', expect: 'リストの編集：シートを開いている間に読み直しても' },
+  { name: 'タブバーが、下の余白からのスワイプに反応する', args: only('スワイプ'), file: 'js/main.js', from: 'if(e.clientY >= tabButtons[0].getBoundingClientRect().bottom) return;', to: '', expect: '下の余白から始まったスワイプ' },
+  { name: 'タブバーが、上へのスワイプに反応する', args: only('スワイプ'), file: 'js/main.js', from: 'up >= TAB_SWIPE_UP', to: 'false', expect: 'ボタンから上へのスワイプ' },
+  { name: '取り消したハイライトが揺れる', args: only('スワイプ'), file: 'js/main.js', from: 'thumb.calm = calm;', to: 'thumb.calm = false;', expect: '行き過ぎずに' },
   { name: '古い読み込みの返事で上書きする', args: only('遅い読み込みと完了'), file: 'js/common.js', from: 'if(mine.ver === ver)', to: 'if(true)', expect: '画面が戻らない' },
 ];
 

@@ -159,9 +159,9 @@ nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-te
   touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
 /* 選んでいるタブのハイライト。アイコンの後ろに1つだけ置き、js/main.js が transform で横に動かして伸び縮みさせる */
 .tab-thumb{position:absolute;left:0;top:9px;width:50px;height:28px;border-radius:14px;background:var(--accent);pointer-events:none;will-change:transform;}
-/* 振動を出すための見えないスイッチ。バー全体に重ね、指で押すとスイッチが切り替わって iPhone が振動する（js/main.js の haptic）
+/* 振動を出すための見えないスイッチ。バーのボタンの高さまで（上の余白 5px ＋ 56px。下の余白はホームバーのスワイプが始まる所なので外す）に重ね、指で押すとスイッチが切り替わって iPhone が振動する（js/main.js の haptic）
    指はボタンではなくこのラベルに当たるが、切り替えは nav の pointer イベントでするので困らない。ボタンの click はキーボードで押したときだけ */
-.tab-haptic{position:absolute;inset:0;z-index:1;}
+.tab-haptic{position:absolute;left:0;right:0;top:0;height:61px;z-index:1;}
 .tab-haptic input{position:absolute;left:0;top:0;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;}
 nav.tabbar button[data-tab]{position:relative;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;padding-top:7px;font-size:11px;font-weight:700;line-height:1.3;color:var(--muted);}
 nav.tabbar svg{flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
